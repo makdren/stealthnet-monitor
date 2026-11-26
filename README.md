@@ -1,22 +1,28 @@
 ![STEALTHNET MONITOR](docs/media/cover.svg)
 
 <p align="center">
-  <a href="docs/GUIDE.md#установка"><img src="docs/media/navigation/button-install.svg" width="174" height="58" alt="Установить" /></a>
+  <a href="#установка-из-форка"><img src="docs/media/navigation/button-install.svg" width="174" height="58" alt="Установить из форка" /></a>
   <a href="docs/GUIDE.md"><img src="docs/media/navigation/button-docs.svg" width="190" height="58" alt="Документация" /></a>
   <a href="https://t.me/stealthnet_admin_panel"><img src="docs/media/navigation/button-community.svg" width="174" height="58" alt="Наша группа в Telegram" /></a>
-  <a href="https://github.com/STEALTHNET-APP/stealthnet-monitor/releases/latest"><img src="docs/media/navigation/button-releases.svg" width="190" height="58" alt="Последний релиз" /></a>
 </p>
 
 **stealthnet-monitor** — панель мониторинга серверов и нод Remnawave: ресурсы, трафик, география подключений, устройства и уведомления в Telegram. Устанавливается на ваш сервер; агент собирает данные на каждой ноде.
 
-**v0.1.6 · поиск по полной базе, история онлайна, полный импорт HWID и ежемесячные платежи.**
+Форк `makdren/stealthnet-monitor` основан на версии **v0.1.6** проекта [STEALTHNET](https://github.com/STEALTHNET-APP/stealthnet-monitor).
 
 <p align="center">
-  <a href="https://github.com/STEALTHNET-APP/stealthnet-monitor/actions/workflows/ci.yml"><img src="https://github.com/STEALTHNET-APP/stealthnet-monitor/actions/workflows/ci.yml/badge.svg" alt="Проверки сборки и тесты" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-72b5ff?style=flat-square" alt="Лицензия MIT" /></a>
   <img src="https://img.shields.io/badge/backend-Rust-e7a36d?style=flat-square" alt="Rust" />
   <img src="https://img.shields.io/badge/database-PostgreSQL-72b5ff?style=flat-square" alt="PostgreSQL" />
 </p>
+
+## Что добавлено в форке
+
+- **Страны.** Вкладка «Страны» группирует ноды по местоположению. Поиск по названию и двухбуквенному коду работает в списке нод, на карте, в глобальном поиске, в статистике трафика и при добавлении сервера.
+- **Динамика трафика.** Если пик за выбранный период ниже 1 Гбит/с, входящий и исходящий потоки показываются в Мбит/с. Доступен период 15 минут.
+- **Инциденты.** Счётчик и точка уведомления появляются только при активных инцидентах. Ссылка на закрытый инцидент открывает его в истории.
+- **Навигация.** Мобильное меню закрывается по Escape, вкладки переключаются стрелками, а при временном сбое обновления панель показывает последние полученные данные.
+- **HTTPS-порт.** Порт задаётся при установке через `--port` или в `.env` через `HTTPS_PORT`.
 
 ## Вся инфраструктура перед глазами
 
@@ -28,7 +34,7 @@
 
 ## Галерея интерфейсов
 
-Настоящий интерфейс в режиме **«Демо-данные»**. Нажмите на изображение, чтобы открыть его в полном размере.
+Скриншоты исходной версии v0.1.6 в режиме **«Демо-данные»**. Нажмите на изображение, чтобы открыть его в полном размере.
 
 <table>
 <tr>
@@ -47,36 +53,37 @@
 
 Все данные на скриншотах синтетические. Масштаб демонстрации не является результатом нагрузочного теста. [О скриншотах →](docs/media/README.md)
 
-## Установка одной командой
+## Установка из форка
 
-**Debian 12 / Ubuntu 24.04 · Linux x86_64 · домен с A-записью · свободный порт 80 и HTTPS-порт (по умолчанию 443).** Для сборки рекомендуются 2 CPU и 4 ГБ RAM.
+**Debian 12 / Ubuntu 24.04, Linux x86_64.** Нужны Git, Python 3, Docker с плагином Compose и домен с A-записью на сервер. Для команд управления ниже нужен Make. Для сборки рекомендуются 2 CPU и 4 ГБ RAM.
 
-Замените `monitor.example.com` своим доменом и выполните на сервере:
+Замените `monitor.example.com` своим доменом. Пример скачивает текущий `main` форка и запускает панель на HTTPS-порту `8443`.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/STEALTHNET-APP/stealthnet-monitor/main/scripts/install-panel.sh -o install-stealthnet.sh && sudo bash install-stealthnet.sh --repo STEALTHNET-APP/stealthnet-monitor --domain monitor.example.com
+sudo git clone --branch main https://github.com/makdren/stealthnet-monitor.git /opt/stealthnet-monitor
+cd /opt/stealthnet-monitor
+sudo python3 scripts/configure.py --domain monitor.example.com --repo makdren/stealthnet-monitor --port 8443
+sudo docker compose up -d --build --wait
 ```
 
-Установщик берёт последний опубликованный релиз, создаёт индивидуальные секреты, собирает контейнеры и запускает HTTPS. Пароль владельца сохраняется в `/opt/stealthnet-monitor/.env` как `ADMIN_PASSWORD`. На слабом сервере первая сборка может занять 15–20 минут.
+Откройте `https://monitor.example.com:8443`. Пароль владельца хранится в `/opt/stealthnet-monitor/.env` под именем `ADMIN_PASSWORD`. Если опустить `--port`, панель использует стандартный порт `443`. Для Caddy откройте TCP `80` и выбранный HTTPS-порт. [Смена порта после установки](DEPLOYMENT.md#порт-панели)
 
 **Добавление ноды:** нажмите «Добавить сервер», выберите существующую ноду или чистый сервер и выполните выданную команду. Версия образа Remnawave Node подставляется автоматически. Для полной картины подключите Remnawave API в настройках и установите агент на ноды.
 
-[Пошаговая установка и требования →](docs/GUIDE.md#установка) · [Подключение агентов →](docs/GUIDE.md#добавление-ноды)
+[Подключение агентов](docs/GUIDE.md#добавление-ноды)
 
 ## Управление и обновления
 
 ```bash
 cd /opt/stealthnet-monitor
-make start       # Запустить панель
-make stop        # Остановить
-make status      # Состояние служб
-make logs        # Логи
-make backup      # Резервная копия
-make update      # Обновить из GitHub Releases
-make rollback    # Вернуть предыдущее приложение
+sudo make start   # Запустить панель
+sudo make stop    # Остановить
+sudo make status  # Состояние служб
+sudo make logs    # Логи
+sudo make backup  # Резервная копия
 ```
 
-Перед обновлением создаётся резервная копия. При неудачном запуске обновление возвращает предыдущий образ. PostgreSQL хранит данные в отдельном томе. **Откат приложения не откатывает базу.** [Обновления и восстановление →](DEPLOYMENT.md)
+Для обновления из `main` сначала сделайте резервную копию через `sudo make backup`, затем выполните `sudo git pull --ff-only origin main` и `sudo docker compose up -d --build --wait`. Команда `make update` предназначена для установки из опубликованных GitHub Releases. PostgreSQL хранит данные в отдельном томе. [Обновления и восстановление](DEPLOYMENT.md)
 
 ## Telegram и ежемесячные платежи
 
@@ -108,7 +115,7 @@ make rollback    # Вернуть предыдущее приложение
 | [Архитектура](ARCHITECTURE.md) | Панель, агент, хранение и границы компонентов |
 | [Дизайн](DESIGN.md) | Экраны и структура интерфейса |
 | [Зависимости](THIRD_PARTY.md) | Компоненты, карты и лицензии |
-| [Релизы](https://github.com/STEALTHNET-APP/stealthnet-monitor/releases) | Версии и изменения |
+| [Релизы исходного проекта](https://github.com/STEALTHNET-APP/stealthnet-monitor/releases) | Версии и изменения STEALTHNET |
 
 <p align="center"><a href="https://t.me/stealthnet_admin_panel"><img src="docs/media/navigation/button-community.svg" width="174" height="58" alt="Присоединиться к группе STEALTHNET в Telegram" /></a></p>
 
