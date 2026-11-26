@@ -1,5 +1,16 @@
 import type { Node, Row } from "./demo";
 
+export function hasNodeLocation(node: Node) {
+  return (
+    node.code !== "xx" &&
+    Number.isFinite(node.lat) &&
+    Number.isFinite(node.lon) &&
+    Math.abs(node.lat) <= 90 &&
+    Math.abs(node.lon) <= 180 &&
+    (node.lat !== 0 || node.lon !== 0)
+  );
+}
+
 export type ConnectionRegion = {
   id: string;
   name: string;

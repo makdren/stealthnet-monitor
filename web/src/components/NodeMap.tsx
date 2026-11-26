@@ -9,18 +9,10 @@ import {
   connectionRegions,
   clusterConnectionRegions,
   recentConnections,
+  hasNodeLocation,
   type ConnectionRegion,
 } from "../data/geography";
 import { useStore } from "../data/store";
-
-function hasNodeLocation(node: Node) {
-  return (
-    node.code !== "xx" &&
-    Number.isFinite(node.lat) &&
-    Number.isFinite(node.lon) &&
-    (node.lat !== 0 || node.lon !== 0)
-  );
-}
 
 export function NodeMap({
   nodes,

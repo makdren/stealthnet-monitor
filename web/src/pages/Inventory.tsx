@@ -38,6 +38,7 @@ import {
   Badge,
   Meter,
   Empty,
+  Modal,
   Column,
   CopyText,
 } from "../components/ui";
@@ -53,9 +54,10 @@ import {
 import { fmt, datetime, Row } from "../data/demo";
 import { countryName, matchesCountry } from "../data/countries";
 import { formatSpeed } from "../data/speed";
+import { hasNodeLocation } from "../data/geography";
 export function exportCsv(name: string, rows: Record<string, unknown>[]) {
   if (!rows.length) return;
-  const keys = Object.keys(rows[0]);
+  const keys = [...new Set(rows.flatMap((row) => Object.keys(row)))];
   const cell = (v: unknown) =>
     '"' +
     String(v ?? "")
@@ -818,53 +820,74 @@ export function RecordList({
           : connectionColumns;
   return (
     <>
-      <div className="filter-row">
-        <span className="muted" role="status">
-          {result.loading ? "Обновление…" : `Найдено: ${fmt(result.total)}`}
-        </span>
-        <button
-          className="button"
-          disabled={!result.rows.length || result.loading}
-          onClick={() => exportCsv(kind, result.rows)}
-        >
-          CSV этой страницы
-        </button>
-      </div>
-      {result.error ? (
-        <p role="alert" className="error">
-          {result.error}
-        </p>
-      ) : (
-        <Table
-          rows={result.rows as (Row & { id: string })[]}
-          columns={
-            kind === "connection" && onRow
-              ? [
-                  ...columns,
-                  {
-                    key: "details",
-                    title: "",
-                    render: (r) => (
-                      <button className="button" onClick={() => onRow(r)}>
-                        Подробности
-                      </button>
-                    ),
-                  },
-                ]
-              : columns
-          }
-          onRow={kind === "connection" ? undefined : onRow}
-          remote={result.remote}
-          pageSize={50}
-          emptyText={
-            result.loading
+      {result.error && (
+        <div className="inventory-error">
+          <div role="alert">
+            <b>Не удалось загрузить записи</b>
+            <p>{result.error}</p>
+            {result.rows.length > 0 && (
+              <p className="muted">Показаны последние полученные записи.</p>
+            )}
+          </div>
+          <button className="button" onClick={result.retry}>
+            Повторить
+          </button>
+        </div>
+      )}
+      <Table
+        key={
+          result.remote
+            ? kind
+            : JSON.stringify([kind, q.trim(), filter, nodeId, userId])
+        }
+        rows={result.rows as (Row & { id: string })[]}
+        columns={
+          kind === "connection" && onRow
+            ? [
+                {
+                  key: "details",
+                  title: "Действие",
+                  render: (r) => (
+                    <button className="button" onClick={() => onRow(r)}>
+                      Подробности
+                    </button>
+                  ),
+                },
+                ...columns,
+              ]
+            : columns
+        }
+        onRow={kind === "connection" ? undefined : onRow}
+        remote={result.remote}
+        pageSize={result.pageSize}
+        emptyText={
+          result.error
+            ? "Записи недоступны"
+            : result.loading
               ? "Загрузка…"
               : q || filter !== "all"
                 ? "Ничего не найдено"
                 : "Пока нет записей"
-          }
-        />
-      )}
+        }
+        pageToolbar={(visible) => (
+          <div className="filter-row">
+            <span className="muted" role="status">
+              {result.loading
+                ? "Загрузка…"
+                : result.error && !visible.length
+                  ? "Записи недоступны"
+                  : `Найдено: ${fmt(result.total)}`}
+            </span>
+            <button
+              className="button"
+              disabled={!visible.length || result.loading}
+              onClick={() => exportCsv(kind, visible)}
+            >
+              CSV этой страницы
+            </button>
+          </div>
+        )}
+      />
     </>
   );
 }
@@ -1055,48 +1078,42 @@ export function People({
         />
       </Panel>
       {selected && (
-        <>
-          <Panel
-            title={isDevices ? "Устройство" : "Подключение"}
-            action={
-              <button className="button" onClick={() => setSelected(undefined)}>
-                Закрыть
-              </button>
-            }
-          >
-            <dl className="details">
-              {(isDevices ? deviceColumns : connectionColumns).map((c) => (
-                <div key={c.key}>
-                  <dt>{c.title}</dt>
-                  <dd>
-                    {c.render
-                      ? c.render(selected as Row & { id: string })
-                      : String(selected[c.key] ?? "—")}
-                  </dd>
-                </div>
-              ))}
-            </dl>
+        <Modal
+          title={isDevices ? "Устройство" : "Подключение"}
+          onClose={() => setSelected(undefined)}
+        >
+          <dl className="details">
+            {(isDevices ? deviceColumns : connectionColumns).map((c) => (
+              <div key={c.key}>
+                <dt>{c.title}</dt>
+                <dd>
+                  {c.render
+                    ? c.render(selected as Row & { id: string })
+                    : String(selected[c.key] ?? "—")}
+                </dd>
+              </div>
+            ))}
+          </dl>
+          {!isDevices && selected.source && (
             <p className="footnote">Источник: {selected.source}</p>
-            {!isDevices && (
+          )}
+          {!isDevices && (
+            <p className="footnote">
+              ASN определяет оператора. Он не подтверждает Wi-Fi, кабель или
+              мобильную сеть конкретного подключения. Предположение о типе
+              оператора показывается только при наличии признаков в источнике.
+            </p>
+          )}
+          {!isDevices &&
+            (selected.traffic == null || selected.duration_seconds == null) && (
               <p className="footnote">
-                ASN определяет оператора. Он не подтверждает Wi-Fi, кабель или
-                мобильную сеть конкретного подключения. Предположение о типе
-                оператора показывается только при наличии признаков в источнике.
+                В этой записи нет полного замера TCP-канала. Старые записи
+                журнала не содержат длительности и объёма трафика; эти значения
+                доступны для каналов, которые измеряет обновлённый агент.
               </p>
             )}
-            {!isDevices &&
-              (selected.traffic == null ||
-                selected.duration_seconds == null) && (
-                <p className="footnote">
-                  В этой записи нет полного замера TCP-канала. Старые записи
-                  журнала не содержат длительности и объёма трафика; эти
-                  значения доступны для каналов, которые измеряет обновлённый
-                  агент.
-                </p>
-              )}
-          </Panel>
           <AccountConnections row={selected} />
-        </>
+        </Modal>
       )}
       {isDevices && (
         <p className="footnote">
@@ -1123,12 +1140,21 @@ export function NodeDetail() {
     <>
       <Header
         title={node.name}
-        sub={`${node.city}, ${node.country} · ${node.ip}`}
+        sub={
+          [node.city, node.country, node.ip]
+            .filter(
+              (value) =>
+                value && !["—", "Не указан", "Не указана"].includes(value),
+            )
+            .join(" · ") || "Местоположение и IP не указаны"
+        }
         period
         action={
-          <Link className="button" to={"/map?node=" + node.id}>
-            Показать на карте
-          </Link>
+          hasNodeLocation(node) && (
+            <Link className="button" to={"/map?node=" + node.id}>
+              Показать на карте
+            </Link>
+          )
         }
       />
       <div className="node-status-line">
@@ -1139,7 +1165,9 @@ export function NodeDetail() {
             ? "Remnawave · агент не установлен"
             : `Агент ${node.agent}`}
         </span>
-        <span className="muted">Данные: {datetime(node.last_seen)}</span>
+        <span className="muted">
+          Данные: {datetime(node.last_seen || null)}
+        </span>
       </div>
       <Tabs
         items={[
@@ -1165,8 +1193,8 @@ export function NodeDetail() {
               "/add-server?" +
               new URLSearchParams({
                 name: node.name,
-                address: node.ip,
-                region: "xx",
+                ...(node.ip && node.ip !== "—" ? { address: node.ip } : {}),
+                region: node.code,
               }).toString()
             }
           >
@@ -1179,10 +1207,14 @@ export function NodeDetail() {
       ) : ["Обзор", "Метрики"].includes(tab) ? (
         <>
           <div className="stats four">
-            <Stat label="CPU" value={`${fmt(node.cpu)}%`} icon={<Cpu />} />
+            <Stat
+              label="CPU"
+              value={node.cpu == null ? "—" : `${fmt(node.cpu)}%`}
+              icon={<Cpu />}
+            />
             <Stat
               label="RAM"
-              value={`${fmt(node.ram)}%`}
+              value={node.ram == null ? "—" : `${fmt(node.ram)}%`}
               icon={<MemoryStick />}
             />
             <Stat
@@ -1223,7 +1255,7 @@ export function NodeDetail() {
                     ["Регион", node.country],
                     ["Группа", node.group],
                     ["Версия агента", node.agent],
-                    ["Диск", `${fmt(node.disk)}%`],
+                    ["Диск", node.disk == null ? "—" : `${fmt(node.disk)}%`],
                   ].map(([k, v]) => (
                     <div key={k}>
                       <dt>{k}</dt>

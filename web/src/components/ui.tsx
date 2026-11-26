@@ -335,6 +335,7 @@ export function Table<T extends { id: string | number }>({
   pageSize = 10,
   remote,
   emptyText,
+  pageToolbar,
 }: {
   rows: T[];
   columns: Column<T>[];
@@ -342,6 +343,7 @@ export function Table<T extends { id: string | number }>({
   pageSize?: number;
   remote?: { page: number; total: number; onPage: (page: number) => void };
   emptyText?: string;
+  pageToolbar?: (rows: T[]) => ReactNode;
 }) {
   const [localPage, setLocalPage] = useState(1);
   const page = remote?.page ?? localPage;
@@ -369,6 +371,7 @@ export function Table<T extends { id: string | number }>({
     : sorted.slice((current - 1) * pageSize, current * pageSize);
   return (
     <div className="table-container">
+      {pageToolbar?.(visible)}
       <div className="table-scroll">
         <table>
           <thead>
@@ -407,7 +410,19 @@ export function Table<T extends { id: string | number }>({
             {visible.map((r) => (
               <tr
                 key={r.id}
-                onClick={() => onRow?.(r)}
+                onClick={
+                  onRow
+                    ? (event) => {
+                        if (
+                          !(event.target as Element).closest(
+                            "a, button, input, select, textarea",
+                          )
+                        ) {
+                          onRow(r);
+                        }
+                      }
+                    : undefined
+                }
                 className={onRow ? "clickable" : ""}
               >
                 {columns.map((col, i) => (

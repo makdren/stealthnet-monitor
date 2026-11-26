@@ -1104,24 +1104,40 @@ export function AddNode() {
     return () => controller.abort();
   }, [mode, loadNodeImage]);
   useEffect(() => {
-    if (!enrollment || demo) return;
-    const i = setInterval(
-      () =>
-        api("/enrollments/" + enrollment)
-          .then((r) => {
-            if (r.node_id) {
-              setNewNode(r.node_id);
-              void refresh();
-            }
-          })
-          .catch((e) => setError(e.message)),
-      4000,
-    );
-    return () => clearInterval(i);
-  }, [enrollment, demo]);
+    if (!progress || !enrollment || demo || newNode) return;
+    const controller = new AbortController();
+    let timer = setTimeout(check, 4000);
+    async function check() {
+      try {
+        const result = await api<{ node_id?: string }>(
+          "/enrollments/" + enrollment,
+          {
+            signal: controller.signal,
+          },
+        );
+        if (controller.signal.aborted) return;
+        setError("");
+        if (result.node_id) {
+          setNewNode(result.node_id);
+          void refresh();
+          return;
+        }
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        setError((error as Error).message);
+      }
+      timer = setTimeout(check, 4000);
+    }
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [progress, enrollment, demo, newNode, refresh]);
   async function create(e: React.FormEvent) {
     e.preventDefault();
     setError("");
+    setNewNode("");
+    setEnrollment("");
     setBusy(true);
     try {
       if (demo) {
