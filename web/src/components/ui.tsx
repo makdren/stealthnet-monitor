@@ -346,6 +346,20 @@ export function Table<T extends { id: string | number }>({
   pageToolbar?: (rows: T[]) => ReactNode;
 }) {
   const [localPage, setLocalPage] = useState(1);
+  const scrollRegion = useRef<HTMLDivElement>(null);
+  const [tableOverflow, setTableOverflow] = useState(false);
+  useEffect(() => {
+    const region = scrollRegion.current;
+    const table = region?.querySelector("table");
+    if (!region || !table) return;
+    const measure = () =>
+      setTableOverflow(table.scrollWidth > region.clientWidth + 1);
+    const observer = new ResizeObserver(measure);
+    observer.observe(region);
+    observer.observe(table);
+    measure();
+    return () => observer.disconnect();
+  }, []);
   const page = remote?.page ?? localPage;
   const setPage = remote?.onPage ?? setLocalPage;
   const total = remote?.total ?? rows.length;
@@ -372,7 +386,20 @@ export function Table<T extends { id: string | number }>({
   return (
     <div className="table-container">
       {pageToolbar?.(visible)}
-      <div className="table-scroll">
+      {tableOverflow && rows.length > 0 && (
+        <p className="table-scroll-hint">Листайте таблицу по горизонтали</p>
+      )}
+      <div
+        className="table-scroll"
+        ref={scrollRegion}
+        tabIndex={tableOverflow && rows.length ? 0 : undefined}
+        role={tableOverflow && rows.length ? "region" : undefined}
+        aria-label={
+          tableOverflow && rows.length
+            ? "Таблица с горизонтальной прокруткой"
+            : undefined
+        }
+      >
         <table>
           <thead>
             <tr>
@@ -483,7 +510,7 @@ export function Table<T extends { id: string | number }>({
             ).map((p) => (
               <button
                 key={p}
-                className={p === current ? "active" : ""}
+                className={p === current ? "page-number active" : "page-number"}
                 aria-current={p === current ? "page" : undefined}
                 onClick={() => setPage(p)}
               >
@@ -492,7 +519,11 @@ export function Table<T extends { id: string | number }>({
             ))}
             {last > 5 && current < last - 2 && (
               <>
-                {current < last - 3 && <span aria-hidden="true">…</span>}
+                {current < last - 3 && (
+                  <span className="page-gap" aria-hidden="true">
+                    …
+                  </span>
+                )}
                 <button
                   aria-label={`Последняя страница, ${last}`}
                   onClick={() => setPage(last)}

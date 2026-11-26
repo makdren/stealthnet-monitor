@@ -136,6 +136,7 @@ export function NodeMap({
         </span>
         <div>
           <button
+            aria-label="Сбросить масштаб"
             title="Сбросить масштаб"
             onClick={() => {
               setZoom(1);
@@ -145,7 +146,9 @@ export function NodeMap({
             <LocateFixed size={18} />
           </button>
           <button
+            aria-label="Названия городов"
             title="Названия городов"
+            aria-pressed={labels}
             className={labels ? "active" : ""}
             onClick={() => setLabels(!labels)}
           >
@@ -157,7 +160,9 @@ export function NodeMap({
         viewBox={`0 0 940 ${height}`}
         role="group"
         aria-label="Карта нод. Выберите ноду для подробностей."
+        data-touch-pan={zoom > 1}
         onPointerDown={(e) => {
+          if (e.pointerType === "touch" && zoom <= 1) return;
           if (
             e.target === e.currentTarget ||
             (e.target as Element).tagName === "path"

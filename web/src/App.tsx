@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import {
   Routes,
   Route,
@@ -58,6 +59,12 @@ const nav = [
   },
   { url: "/torrents", text: "Торренты", icon: FileText },
 ];
+const mobileLinks = [
+  { to: "/", label: "Обзор", icon: LayoutGrid },
+  { to: "/nodes", label: "Ноды", icon: Server },
+  { to: "/map", label: "Карта", icon: MapIcon },
+  { to: "/traffic", label: "Трафик", icon: ChartNoAxesColumn },
+];
 function Shell() {
   const { data, demo, setDemo, error, needsLogin, loading, refresh, notice } =
     useStore();
@@ -65,8 +72,12 @@ function Shell() {
   const [query, setQuery] = useState("");
   const searchTerm = query.trim();
   const [searchOpen, setSearchOpen] = useState(false);
+  const [mobileSearch, setMobileSearch] = useState(false);
   const menu = useRef<HTMLButtonElement>(null);
   const closeMenu = useRef<HTMLButtonElement>(null);
+  const restoreMenuFocus = useRef(false);
+  const searchButton = useRef<HTMLButtonElement>(null);
+  const searchField = useRef<HTMLInputElement>(null);
   const [searchUsers, setSearchUsers] = useState<
     { id: string; name: string }[]
   >([]);
@@ -99,17 +110,41 @@ function Shell() {
     };
   }, [searchTerm, demo, searchOpen, needsLogin]);
   useEffect(() => {
-    if (!mobile) return;
+    if (!mobile) {
+      if (restoreMenuFocus.current) menu.current?.focus();
+      restoreMenuFocus.current = false;
+      return;
+    }
     closeMenu.current?.focus();
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const screen = window.matchMedia(
+      "(max-width: 760px), (max-width: 920px) and (max-height: 520px) and (pointer: coarse)",
+    );
+    const onResize = () => {
+      if (!screen.matches) setMobile(false);
+    };
     const dismiss = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
-        setMobile(false);
-        menu.current?.focus();
+        closeDrawer();
       }
     };
+    screen.addEventListener("change", onResize);
     document.addEventListener("keydown", dismiss);
-    return () => document.removeEventListener("keydown", dismiss);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      screen.removeEventListener("change", onResize);
+      document.removeEventListener("keydown", dismiss);
+    };
   }, [mobile]);
+  function closeDrawer() {
+    restoreMenuFocus.current = true;
+    setMobile(false);
+  }
+  function closeSearch() {
+    setSearchOpen(false);
+    setMobileSearch(false);
+  }
   const [password, setPassword] = useState("");
   const [loginError, setLoginError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -117,7 +152,7 @@ function Shell() {
   const navigate = useNavigate();
   useEffect(() => {
     setMobile(false);
-    setSearchOpen(false);
+    closeSearch();
     window.scrollTo(0, 0);
   }, [location.pathname]);
   const current =
@@ -193,19 +228,20 @@ function Shell() {
   }
   return (
     <div className="app">
-      <a className="skip-link" href="#main">
+      <a className="skip-link" href="#main" inert={mobile}>
         К содержимому
       </a>
-      {mobile && (
-        <div
-          className="sidebar-scrim"
-          onClick={() => {
-            setMobile(false);
-            menu.current?.focus();
-          }}
-        />
-      )}
-      <aside id="sidebar" className={"sidebar " + (mobile ? "open" : "")}>
+      {mobile && <div className="sidebar-scrim" onClick={closeDrawer} />}
+      <aside
+        id="sidebar"
+        className={"sidebar " + (mobile ? "open" : "")}
+        role={mobile ? "dialog" : undefined}
+        aria-modal={mobile ? true : undefined}
+        aria-label={mobile ? "Меню панели" : undefined}
+        onClick={(event) => {
+          if (mobile && (event.target as Element).closest("a")) closeDrawer();
+        }}
+      >
         <Link className="brand" to="/">
           <Activity />
           <span>
@@ -217,10 +253,7 @@ function Shell() {
           ref={closeMenu}
           className="sidebar-close"
           aria-label="Закрыть меню"
-          onClick={() => {
-            setMobile(false);
-            menu.current?.focus();
-          }}
+          onClick={closeDrawer}
         >
           <X size={20} />
         </button>
@@ -261,36 +294,38 @@ function Shell() {
           <ChevronRight size={16} />
         </Link>
       </aside>
-      <div className="workspace">
-        <header className="topbar">
-          <button
-            ref={menu}
-            className="mobile-menu"
-            aria-label="Открыть меню"
-            aria-controls="sidebar"
-            aria-expanded={mobile}
-            onClick={() => setMobile(true)}
-          >
-            <Menu />
-          </button>
+      <div className="workspace" inert={mobile}>
+        <header className={"topbar" + (mobileSearch ? " searching" : "")}>
+          <div className="mobile-brand">
+            <Activity size={22} />
+            <b>stealthnet-monitor</b>
+          </div>
           <div className="breadcrumb">
             <span>Сеть</span>
             <span>/</span>
             <b>{current}</b>
           </div>
           <div
+            id="panel-search"
             className="global-search"
             onBlur={(event) => {
               if (!event.currentTarget.contains(event.relatedTarget))
                 setSearchOpen(false);
             }}
             onKeyDown={(event) => {
-              if (event.key === "Escape") setSearchOpen(false);
+              if (event.key === "Escape") {
+                closeSearch();
+                if (mobileSearch)
+                  requestAnimationFrame(() => searchButton.current?.focus());
+              }
             }}
           >
             <Search size={18} aria-hidden="true" />
             <input
+              ref={searchField}
               aria-label="Глобальный поиск"
+              enterKeyHint="search"
+              autoComplete="off"
               value={query}
               onChange={(e) => {
                 setQuery(e.target.value);
@@ -300,19 +335,26 @@ function Shell() {
               onKeyDown={(e) => {
                 if (e.key === "Enter" && searchOpen && results[0]) {
                   navigate(results[0].to);
-                  setSearchOpen(false);
+                  closeSearch();
                 }
               }}
-              placeholder="Нода, страна, пользователь или IP"
+              placeholder="Нода, страна, имя или IP"
             />
+            <button
+              type="button"
+              className="mobile-search-close"
+              aria-label="Закрыть поиск"
+              onClick={() => {
+                closeSearch();
+                requestAnimationFrame(() => searchButton.current?.focus());
+              }}
+            >
+              <X size={22} />
+            </button>
             {searchOpen && searchTerm && (
               <div className="search-results">
                 {results.map((r) => (
-                  <Link
-                    key={r.type + r.id}
-                    to={r.to}
-                    onClick={() => setSearchOpen(false)}
-                  >
+                  <Link key={r.type + r.id} to={r.to} onClick={closeSearch}>
                     <span>{r.name}</span>
                     <small>{r.type}</small>
                   </Link>
@@ -324,13 +366,27 @@ function Shell() {
                 )}
                 <Link
                   to={"/connections?q=" + encodeURIComponent(searchTerm)}
-                  onClick={() => setSearchOpen(false)}
+                  onClick={closeSearch}
                 >
                   Искать среди подключений →
                 </Link>
               </div>
             )}
           </div>
+          <button
+            ref={searchButton}
+            type="button"
+            className="mobile-search-toggle"
+            aria-label="Открыть поиск"
+            aria-controls="panel-search"
+            aria-expanded={mobileSearch}
+            onClick={() => {
+              flushSync(() => setMobileSearch(true));
+              searchField.current?.focus();
+            }}
+          >
+            <Search size={22} />
+          </button>
           <button
             className={"mode-badge " + (!demo ? "live" : "")}
             title="Переключить источник данных"
@@ -465,6 +521,38 @@ function Shell() {
           </footer>
         </main>
       </div>
+      <nav className="mobile-nav" aria-label="Быстрая навигация" inert={mobile}>
+        {mobileLinks.map(({ to, label, icon: Icon }) => (
+          <NavLink key={to} to={to} end={to === "/"}>
+            <Icon size={21} aria-hidden="true" />
+            <span>{label}</span>
+          </NavLink>
+        ))}
+        <button
+          ref={menu}
+          type="button"
+          aria-label="Открыть меню"
+          aria-controls="sidebar"
+          className={
+            mobileLinks.some(({ to }) =>
+              to === "/"
+                ? location.pathname === to
+                : location.pathname === to ||
+                  location.pathname.startsWith(to + "/"),
+            )
+              ? ""
+              : "active"
+          }
+          aria-expanded={mobile}
+          onClick={() => {
+            closeSearch();
+            setMobile(true);
+          }}
+        >
+          <Menu size={21} aria-hidden="true" />
+          <span>Ещё</span>
+        </button>
+      </nav>
       {notice && (
         <div className="toast" role="status">
           <CheckCircle size={19} />
