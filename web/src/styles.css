@@ -3312,6 +3312,56 @@ tr.clickable:hover td {
   gap: 8px 16px;
   border-inline-start: 3px solid var(--amber);
 }
+.overview-freshness,
+.node-filter-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-bottom: 12px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.overview-freshness .button,
+.node-filter-summary .button {
+  min-height: 44px;
+}
+.triage-link,
+.triage-ok {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 44px;
+  padding: 8px 10px;
+  overflow-wrap: anywhere;
+}
+.triage-link {
+  justify-content: space-between;
+  margin-bottom: 6px;
+  border: 1px solid var(--line);
+  border-inline-start: 3px solid var(--amber);
+  border-radius: 5px;
+}
+.triage-link:hover {
+  background: #21303b;
+}
+.triage-link span {
+  flex: 1;
+}
+.triage-link b {
+  margin-inline-start: 4px;
+}
+.triage-ok {
+  color: var(--muted);
+}
+.triage-ok svg {
+  color: var(--mint);
+}
+.country-load-link:hover,
+.country-load-link:focus-visible {
+  text-decoration: underline;
+}
 @media (max-width: 760px), (max-width: 920px) and (max-height: 520px) and (pointer: coarse) {
   .sidebar .brand {
     padding-inline-end: 62px;

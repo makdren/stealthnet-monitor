@@ -1,5 +1,5 @@
 import { BillingEditor, BillingSummary, Expiry } from "../components/Billing";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Link,
   useNavigate,
@@ -83,6 +83,7 @@ export function exportCsv(name: string, rows: Record<string, unknown>[]) {
 }
 export function Nodes() {
   const { data, refresh, loading } = useStore();
+  const statusFilter = useRef<HTMLSelectElement>(null);
   const [query, setQuery] = useState("");
   const [params, setParams] = useSearchParams();
   const region = params.get("country") || "all";
@@ -95,7 +96,21 @@ export function Nodes() {
     });
   const [provider, setProvider] = useState("all");
   const [group, setGroup] = useState("all");
-  const [status, setStatus] = useState("all");
+  const requestedStatus = params.get("status");
+  const status =
+    requestedStatus &&
+    ["attention", "online", "warning", "critical", "offline"].includes(
+      requestedStatus,
+    )
+      ? requestedStatus
+      : "all";
+  const setStatus = (value: string) =>
+    setParams((current) => {
+      const next = new URLSearchParams(current);
+      if (value === "all") next.delete("status");
+      else next.set("status", value);
+      return next;
+    });
   const [tab, setTab] = useState("Ноды");
   const nav = useNavigate();
   const countryNames = [
@@ -107,7 +122,8 @@ export function Nodes() {
       (countryTab || region === "all" || n.code === region) &&
       (provider === "all" || n.provider === provider) &&
       (group === "all" || n.group === group) &&
-      (status === "all" || n.status === status),
+      (status === "all" ||
+        (status === "attention" ? n.status !== "online" : n.status === status)),
   );
   const nodes = scoped.filter(
     (n) =>
@@ -128,6 +144,12 @@ export function Nodes() {
   const shownCountries = countryNames.filter(([code]) =>
     nodeCountByCountry.has(code),
   );
+  const filtered =
+    Boolean(query.trim()) ||
+    (!countryTab && region !== "all") ||
+    status !== "all" ||
+    provider !== "all" ||
+    group !== "all";
   return (
     <>
       <Header
@@ -184,11 +206,13 @@ export function Nodes() {
           </select>
         )}
         <select
+          ref={statusFilter}
           aria-label="Статус"
           value={status}
           onChange={(e) => setStatus(e.target.value)}
         >
           <option value="all">Все статусы</option>
+          <option value="attention">Требуют внимания</option>
           <option value="online">Онлайн</option>
           <option value="warning">Внимание</option>
           <option value="critical">Критический</option>
@@ -219,6 +243,31 @@ export function Nodes() {
           Экспорт CSV
         </button>
       </div>
+      {filtered && (
+        <div className="node-filter-summary">
+          <span role="status">
+            Найдено нод: {fmt(nodes.length)} из {fmt(data.nodes.length)}
+          </span>
+          <button
+            type="button"
+            className="button subtle"
+            onClick={() => {
+              statusFilter.current?.focus();
+              setQuery("");
+              setProvider("all");
+              setGroup("all");
+              setParams((current) => {
+                const next = new URLSearchParams(current);
+                next.delete("country");
+                next.delete("status");
+                return next;
+              });
+            }}
+          >
+            Сбросить фильтры
+          </button>
+        </div>
+      )}
       <Panel>
         {countryTab ? (
           shownCountries.length ? (

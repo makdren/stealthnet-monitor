@@ -8,6 +8,7 @@ import {
   RefreshCw,
   Cpu,
   MemoryStick,
+  CheckCircle,
 } from "lucide-react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useState } from "react";
@@ -32,25 +33,88 @@ import { useStore } from "../data/store";
 import { fmt, datetime } from "../data/demo";
 import { useTraffic, volume } from "../data/inventory";
 import { connectionRegions, recentConnections } from "../data/geography";
-import { matchesCountry } from "../data/countries";
+import { matchesCountry, countryName } from "../data/countries";
 import { formatSpeed } from "../data/speed";
 export function Overview() {
-  const { data, demo } = useStore();
+  const { data, demo, loading, refresh } = useStore();
   const nav = useNavigate();
   const dailyTraffic = useTraffic(24);
-  const activeIncidents = data.incidents.filter((r) => r.status !== "resolved");
+  const activeIncidents = data.incidents
+    .filter((r) => r.status !== "resolved")
+    .sort(
+      (a, b) =>
+        Number(b.status === "critical") - Number(a.status === "critical") ||
+        Number(b.started) - Number(a.started),
+    );
   const online = data.nodes.filter((n) => n.status === "online").length;
+  const needsAttention = data.nodes.length - online;
+  const cpuByCountry = new Map<string, { sum: number; count: number }>();
+  for (const node of data.nodes) {
+    if (!node.code || node.code === "xx" || node.cpu == null) continue;
+    const values = cpuByCountry.get(node.code) ?? { sum: 0, count: 0 };
+    cpuByCountry.set(node.code, {
+      sum: values.sum + node.cpu,
+      count: values.count + 1,
+    });
+  }
+  const busiestCountries = [...cpuByCountry]
+    .map(([code, { sum, count }]) => ({ code, cpu: Math.round(sum / count) }))
+    .sort((a, b) => b.cpu - a.cpu)
+    .slice(0, 3);
   const users = data.nodes.reduce((s, n) => s + (n.users || 0), 0);
   const hasUsers = data.nodes.some((n) => n.users != null);
   const speed = data.nodes.reduce((s, n) => s + (n.rx || 0) + (n.tx || 0), 0);
-  return (
+  const heading = (
     <>
       <Header
         title="Обзор сети"
         sub="Состояние инфраструктуры и подключений"
-        period
+        period={data.nodes.length > 0}
         action={<AddServer />}
       />
+      {!demo && data.updated_at > 0 && (
+        <div className="overview-freshness">
+          <span>
+            Данные на{" "}
+            <time dateTime={new Date(data.updated_at).toISOString()}>
+              {datetime(data.updated_at)}
+            </time>
+          </span>
+          <button
+            type="button"
+            className="button subtle"
+            disabled={loading}
+            onClick={() => void refresh()}
+          >
+            <RefreshCw size={16} aria-hidden="true" />{" "}
+            {loading ? "Обновляем…" : "Обновить"}
+          </button>
+        </div>
+      )}
+    </>
+  );
+  if (!demo && !data.updated_at) return heading;
+  if (!data.nodes.length && !activeIncidents.length) {
+    return (
+      <>
+        {heading}
+        <Panel>
+          <Empty
+            title="Подключите первую ноду"
+            text="Установите агент для системных метрик или подключите Remnawave, чтобы загрузить список нод."
+            action={
+              <Link className="button" to="/settings?tab=integrations">
+                Настроить Remnawave
+              </Link>
+            }
+          />
+        </Panel>
+      </>
+    );
+  }
+  return (
+    <>
+      {heading}
       <div className="stats five">
         <Stat
           icon={<Server />}
@@ -64,7 +128,7 @@ export function Overview() {
             data.nodes.length
               ? data.nodes.length === online
                 ? "Все ноды доступны"
-                : `${data.nodes.length - online} требуют внимания`
+                : `${needsAttention} требуют внимания`
               : "Добавьте первую ноду"
           }
           spark={false}
@@ -130,6 +194,15 @@ export function Overview() {
             action={<MoreLink to="/incidents">Все инциденты</MoreLink>}
             className="attention"
           >
+            {needsAttention > 0 && (
+              <Link className="triage-link" to="/nodes?status=attention">
+                <Server size={18} aria-hidden="true" />
+                <span>
+                  Проблемные ноды <b>{fmt(needsAttention)}</b>
+                </span>
+                <ArrowRight size={16} aria-hidden="true" />
+              </Link>
+            )}
             {activeIncidents.length ? (
               activeIncidents.slice(0, 3).map((r) => (
                 <Link
@@ -143,6 +216,7 @@ export function Overview() {
                   />
                   <div>
                     <b>{r.node}</b>
+                    <Badge status={String(r.status)} />
                     <span className={r.status === "critical" ? "red" : "amber"}>
                       {r.title}
                     </span>
@@ -151,44 +225,36 @@ export function Overview() {
                 </Link>
               ))
             ) : (
-              <Empty
-                title="Нет активных инцидентов"
-                text={
-                  data.nodes.length
-                    ? "Здесь появятся новые предупреждения."
-                    : "Добавьте ноду, чтобы начать мониторинг."
-                }
-              />
+              <p className="triage-ok">
+                <CheckCircle size={17} aria-hidden="true" />
+                Нет активных инцидентов
+              </p>
             )}
           </Panel>
-          <Panel title="Нагрузка по регионам">
+          <Panel
+            title="Нагрузка по странам"
+            sub="Средняя загрузка CPU · три страны с наибольшей нагрузкой"
+          >
             <div className="region-list">
-              {(demo
-                ? ["de", "nl", "fi"]
-                : [...new Set(data.nodes.map((n) => n.code))].slice(0, 3)
-              ).map((code, i) => {
-                const list = data.nodes.filter(
-                  (n) => n.code === code && n.cpu != null,
-                );
-                const val = list.length
-                  ? Math.round(
-                      list.reduce((s, n) => s + n.cpu!, 0) / list.length,
-                    )
-                  : null;
-                return (
-                  <div key={code}>
-                    <Flag code={code} />
-                    <span>
-                      {data.nodes.find((n) => n.code === code)?.country ||
-                        "Не указан"}
-                    </span>
-                    <Meter
-                      value={val}
-                      color={i ? "var(--blue)" : "var(--mint)"}
-                    />
-                  </div>
-                );
-              })}
+              {busiestCountries.map(({ code, cpu }) => (
+                <div key={code}>
+                  <Flag code={code} />
+                  <span>
+                    <Link
+                      className="country-load-link"
+                      to={"/nodes?country=" + encodeURIComponent(code)}
+                    >
+                      {countryName(code)}
+                    </Link>
+                  </span>
+                  <Meter value={cpu} color="var(--blue)" />
+                </div>
+              ))}
+              {!busiestCountries.length && (
+                <p className="muted">
+                  Данные CPU появятся после первых замеров агента.
+                </p>
+              )}
             </div>
           </Panel>
         </div>
