@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import {
   TriangleAlert,
@@ -40,6 +40,8 @@ export function Incidents() {
   const { data, demo, toast, refresh } = useStore();
   const [params, setParams] = useSearchParams();
   const selected = params.get("selected");
+  const details = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLDivElement>(null);
   const linked = data.incidents.find((r) => String(r.id) === selected);
   const tab =
     params.get("tab") === "history" || linked?.status === "resolved"
@@ -55,6 +57,22 @@ export function Incidents() {
       (tab === "История" || severity === "all" || r.status === severity),
   );
   const incident = rows.find((r) => String(r.id) === selected) || rows[0];
+  const selectedIncident = incident && String(incident.id) === selected;
+  useEffect(() => {
+    if (!selectedIncident) return;
+    const frame = requestAnimationFrame(focusIncidentDetails);
+    return () => cancelAnimationFrame(frame);
+  }, [selected, selectedIncident]);
+  function focusIncidentDetails() {
+    if (
+      window.matchMedia(
+        "(max-width: 760px), (max-width: 920px) and (max-height: 520px) and (pointer: coarse)",
+      ).matches
+    ) {
+      details.current?.focus({ preventScroll: true });
+      details.current?.scrollIntoView({ block: "start" });
+    }
+  }
   const incidentNode = data.nodes.find((n) =>
     incident?.node_id ? n.id === incident.node_id : n.name === incident?.node,
   );
@@ -137,7 +155,13 @@ export function Incidents() {
         />
       </div>
       <div className="split event-split">
-        <div className="stack">
+        <div
+          className="stack incident-list"
+          ref={list}
+          tabIndex={-1}
+          role="region"
+          aria-label="Список инцидентов"
+        >
           <Panel
             title={
               tab === "История" ? "Завершённые инциденты" : "Активные инциденты"
@@ -148,7 +172,12 @@ export function Incidents() {
               <Table
                 rows={rows as (Row & { id: string })[]}
                 columns={incidentColumns}
-                onRow={(r) =>
+                compactColumns={["node", "title", "status"]}
+                onRow={(r) => {
+                  if (String(r.id) === selected) {
+                    focusIncidentDetails();
+                    return;
+                  }
                   setParams(
                     (current) => {
                       const next = new URLSearchParams(current);
@@ -156,8 +185,8 @@ export function Incidents() {
                       return next;
                     },
                     { replace: true },
-                  )
-                }
+                  );
+                }}
               />
             ) : (
               <Empty
@@ -176,73 +205,97 @@ export function Incidents() {
           </Panel>
         </div>
         {incident ? (
-          <Panel title={String(incident.node)} sub={String(incident.title)}>
-            <dl className="details">
-              <div>
-                <dt>Статус</dt>
-                <dd>
-                  <Badge status={String(incident.status)} />
-                </dd>
-              </div>
-              <div>
-                <dt>Значение</dt>
-                <dd>{incident.value}</dd>
-              </div>
-              <div>
-                <dt>Начало</dt>
-                <dd>{datetime(incident.started)}</dd>
-              </div>
-              {incident.resolved_at && (
+          <div
+            className="incident-inspector"
+            ref={details}
+            tabIndex={-1}
+            role="region"
+            aria-label="Подробности инцидента"
+          >
+            <Panel title={String(incident.node)} sub={String(incident.title)}>
+              <dl className="details">
                 <div>
-                  <dt>Завершение</dt>
-                  <dd>{datetime(incident.resolved_at)}</dd>
+                  <dt>Статус</dt>
+                  <dd>
+                    <Badge status={String(incident.status)} />
+                  </dd>
                 </div>
-              )}
-              <div>
-                <dt>Источник</dt>
-                <dd>{incident.source}</dd>
+                <div>
+                  <dt>Значение</dt>
+                  <dd>{incident.value}</dd>
+                </div>
+                <div>
+                  <dt>Начало</dt>
+                  <dd>{datetime(incident.started)}</dd>
+                </div>
+                {incident.resolved_at && (
+                  <div>
+                    <dt>Завершение</dt>
+                    <dd>{datetime(incident.resolved_at)}</dd>
+                  </div>
+                )}
+                <div>
+                  <dt>Источник</dt>
+                  <dd>{incident.source}</dd>
+                </div>
+              </dl>
+              {incidentNode &&
+                metric &&
+                ["cpu", "ram", "disk", "traffic", "latency"].includes(
+                  metric,
+                ) && (
+                  <>
+                    <h3>Динамика показателя</h3>
+                    <Chart
+                      kind={metric}
+                      nodeId={incidentNode.id}
+                      height={190}
+                    />
+                  </>
+                )}
+              <div className="notice-box">
+                <TriangleAlert size={22} />
+                <p>
+                  Состояние инцидента изменится автоматически после
+                  восстановления показателя.
+                </p>
               </div>
-            </dl>
-            {incidentNode &&
-              metric &&
-              ["cpu", "ram", "disk", "traffic", "latency"].includes(metric) && (
-                <>
-                  <h3>Динамика показателя</h3>
-                  <Chart kind={metric} nodeId={incidentNode.id} height={190} />
-                </>
-              )}
-            <div className="notice-box">
-              <TriangleAlert size={22} />
-              <p>
-                Состояние инцидента изменится автоматически после восстановления
-                показателя.
-              </p>
-            </div>
-            <div className="button-row">
-              {incidentNode && (
-                <Link
-                  className="button"
-                  to={"/nodes/" + encodeURIComponent(incidentNode.id)}
-                >
-                  Открыть ноду
-                </Link>
-              )}
-              {tab === "Активные" && (
+              <div className="button-row">
                 <button
-                  className="button primary"
-                  disabled={
-                    ack.includes(String(incident.id)) ||
-                    incident.acknowledged === true
-                  }
-                  onClick={() => void acknowledge()}
+                  type="button"
+                  className="button incident-list-return"
+                  onClick={() => {
+                    list.current?.focus({ preventScroll: true });
+                    list.current?.scrollIntoView({ block: "start" });
+                  }}
                 >
-                  {ack.includes(String(incident.id)) || incident.acknowledged
-                    ? "В работе"
-                    : "Принять в работу"}
+                  К списку
                 </button>
-              )}
-            </div>
-          </Panel>
+                {incidentNode && (
+                  <Link
+                    className="button"
+                    to={"/nodes/" + encodeURIComponent(incidentNode.id)}
+                  >
+                    Открыть ноду
+                  </Link>
+                )}
+                {tab === "Активные" && (
+                  <button
+                    className="button primary"
+                    disabled={
+                      ack.includes(String(incident.id)) ||
+                      incident.acknowledged === true
+                    }
+                    onClick={() => void acknowledge()}
+                  >
+                    {ack.includes(String(incident.id)) || incident.acknowledged
+                      ? "В работе"
+                      : "Принять в работу"}
+                  </button>
+                )}
+              </div>
+            </Panel>
+          </div>
         ) : null}
       </div>
     </>

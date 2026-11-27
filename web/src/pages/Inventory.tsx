@@ -24,6 +24,7 @@ import {
   HelpCircle,
   Activity,
   Link2,
+  ChevronRight,
 } from "lucide-react";
 import {
   Header,
@@ -316,6 +317,7 @@ export function Nodes() {
           <Table
             key={`${tab}:${query}:${region}:${status}:${provider}:${group}`}
             rows={nodes}
+            compactColumns={["name", "status"]}
             emptyText={data.nodes.length ? "Ничего не найдено" : undefined}
             columns={
               tab === "Серверы"
@@ -897,8 +899,13 @@ export function RecordList({
                   key: "details",
                   title: "Действие",
                   render: (r) => (
-                    <button className="button" onClick={() => onRow(r)}>
-                      Подробности
+                    <button
+                      className="button connection-details-button"
+                      aria-label={`Подробности подключения ${r.ip ?? r.user ?? ""}`.trim()}
+                      onClick={() => onRow(r)}
+                    >
+                      <span>Подробности</span>
+                      <ChevronRight size={19} aria-hidden="true" />
                     </button>
                   ),
                 },
@@ -909,6 +916,15 @@ export function RecordList({
         onRow={kind === "connection" ? undefined : onRow}
         remote={result.remote}
         pageSize={result.pageSize}
+        compactColumns={
+          kind === "connection"
+            ? ["details", "user", "ip"]
+            : kind === "user"
+              ? ["name", "status"]
+              : kind === "device"
+                ? ["device", "os"]
+                : ["user", "evidence", "node"]
+        }
         emptyText={
           result.error
             ? "Записи недоступны"

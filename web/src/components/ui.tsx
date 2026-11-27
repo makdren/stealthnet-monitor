@@ -1,5 +1,5 @@
 import { Expiry } from "./Billing";
-import { ReactNode, useState, useEffect, useRef } from "react";
+import { ReactNode, useState, useEffect, useId, useRef } from "react";
 import { Link } from "react-router-dom";
 import {
   Plus,
@@ -336,6 +336,7 @@ export function Table<T extends { id: string | number }>({
   remote,
   emptyText,
   pageToolbar,
+  compactColumns,
 }: {
   rows: T[];
   columns: Column<T>[];
@@ -344,8 +345,14 @@ export function Table<T extends { id: string | number }>({
   remote?: { page: number; total: number; onPage: (page: number) => void };
   emptyText?: string;
   pageToolbar?: (rows: T[]) => ReactNode;
+  compactColumns?: readonly string[];
 }) {
   const [localPage, setLocalPage] = useState(1);
+  const [showAllColumns, setShowAllColumns] = useState(false);
+  const scrollId = useId();
+  const canCompact =
+    !!compactColumns &&
+    columns.some((col) => !compactColumns.includes(col.key));
   const scrollRegion = useRef<HTMLDivElement>(null);
   const [tableOverflow, setTableOverflow] = useState(false);
   useEffect(() => {
@@ -384,13 +391,28 @@ export function Table<T extends { id: string | number }>({
     ? sorted
     : sorted.slice((current - 1) * pageSize, current * pageSize);
   return (
-    <div className="table-container">
+    <div
+      className="table-container"
+      data-compact={canCompact && !showAllColumns}
+    >
       {pageToolbar?.(visible)}
+      {canCompact && rows.length > 0 && (
+        <button
+          type="button"
+          className="table-column-toggle button subtle"
+          aria-expanded={showAllColumns}
+          aria-controls={scrollId}
+          onClick={() => setShowAllColumns((shown) => !shown)}
+        >
+          {showAllColumns ? "Основные столбцы" : "Все столбцы"}
+        </button>
+      )}
       {tableOverflow && rows.length > 0 && (
         <p className="table-scroll-hint">Листайте таблицу по горизонтали</p>
       )}
       <div
         className="table-scroll"
+        id={scrollId}
         ref={scrollRegion}
         tabIndex={tableOverflow && rows.length ? 0 : undefined}
         role={tableOverflow && rows.length ? "region" : undefined}
@@ -406,6 +428,10 @@ export function Table<T extends { id: string | number }>({
               {columns.map((col) => (
                 <th
                   key={col.key}
+                  data-column={col.key}
+                  data-extra-column={
+                    canCompact && !compactColumns?.includes(col.key)
+                  }
                   scope="col"
                   aria-sort={
                     sort === col.key && !remote
@@ -453,7 +479,13 @@ export function Table<T extends { id: string | number }>({
                 className={onRow ? "clickable" : ""}
               >
                 {columns.map((col, i) => (
-                  <td key={col.key}>
+                  <td
+                    key={col.key}
+                    data-column={col.key}
+                    data-extra-column={
+                      canCompact && !compactColumns?.includes(col.key)
+                    }
+                  >
                     {onRow && i === 0 ? (
                       <button
                         className="row-link"
