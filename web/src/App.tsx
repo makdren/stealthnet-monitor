@@ -78,29 +78,34 @@ function Shell() {
   const restoreMenuFocus = useRef(false);
   const searchButton = useRef<HTMLButtonElement>(null);
   const searchField = useRef<HTMLInputElement>(null);
-  const [searchUsers, setSearchUsers] = useState<
-    { id: string; name: string }[]
-  >([]);
-  const [searchStatus, setSearchStatus] = useState("");
+  const [remoteSearch, setRemoteSearch] = useState<{
+    term: string;
+    rows: { id: string; name: string }[];
+    failed?: boolean;
+  }>();
+  const currentSearch =
+    remoteSearch?.term === searchTerm ? remoteSearch : undefined;
+  const searchPending = !demo && !needsLogin && !!searchTerm && !currentSearch;
+  const searchStatus = searchPending
+    ? "Поиск…"
+    : currentSearch?.failed
+      ? "Не удалось выполнить поиск"
+      : "";
   useEffect(() => {
-    setSearchUsers([]);
-    setSearchStatus("");
     if (demo || !searchOpen || !searchTerm || needsLogin) return;
     const controller = new AbortController();
-    setSearchStatus("Поиск…");
     const timer = setTimeout(() => {
       api<{ rows: { id: string; name: string }[] }>(
         "/inventory/user?limit=8&q=" + encodeURIComponent(searchTerm),
         { signal: controller.signal },
       )
         .then((v) => {
-          setSearchUsers(v.rows);
-          setSearchStatus("");
+          if (controller.signal.aborted) return;
+          setRemoteSearch({ term: searchTerm, rows: v.rows });
         })
         .catch(() => {
           if (!controller.signal.aborted) {
-            setSearchUsers([]);
-            setSearchStatus("Не удалось выполнить поиск");
+            setRemoteSearch({ term: searchTerm, rows: [], failed: true });
           }
         });
     }, 250);
@@ -145,6 +150,37 @@ function Shell() {
     setSearchOpen(false);
     setMobileSearch(false);
   }
+  function openSearch() {
+    if (!searchField.current?.getClientRects().length) {
+      flushSync(() => setMobileSearch(true));
+    }
+    searchField.current?.focus();
+    setSearchOpen(true);
+  }
+  useEffect(() => {
+    const shortcut = (event: KeyboardEvent) => {
+      if (
+        event.key !== "/" ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.isComposing ||
+        event.defaultPrevented ||
+        needsLogin ||
+        mobile ||
+        document.querySelector('[aria-modal="true"]') ||
+        (event.target as HTMLElement | null)?.closest(
+          "input, textarea, select, [contenteditable]",
+        )
+      ) {
+        return;
+      }
+      event.preventDefault();
+      openSearch();
+    };
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
+  }, [needsLogin, mobile]);
   const [password, setPassword] = useState("");
   const [loginError, setLoginError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -182,6 +218,7 @@ function Shell() {
               .toLowerCase()
               .includes(searchTerm.toLowerCase()),
           )
+          .slice(0, 4)
           .map((n) => ({
             id: n.id,
             name: n.name + " · " + n.ip,
@@ -190,6 +227,7 @@ function Shell() {
           })),
         ...[...nodeCountries]
           .filter(([code, name]) => matchesCountry(searchTerm, code, name))
+          .slice(0, 2)
           .map(([code]) => ({
             id: code,
             name: countryName(code),
@@ -200,15 +238,18 @@ function Shell() {
           ? data.users.filter((u) =>
               String(u.name).toLowerCase().includes(searchTerm.toLowerCase()),
             )
-          : searchUsers
-        ).map((u) => ({
-          id: String(u.id),
-          name: String(u.name),
-          to: "/users/" + u.id,
-          type: "Пользователь",
-        })),
-      ].slice(0, 8)
+          : (currentSearch?.rows ?? [])
+        )
+          .slice(0, 4)
+          .map((u) => ({
+            id: String(u.id),
+            name: String(u.name),
+            to: "/users/" + u.id,
+            type: "Пользователь",
+          })),
+      ]
     : [];
+  const connectionSearch = "/connections?q=" + encodeURIComponent(searchTerm);
   async function login(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
@@ -307,16 +348,44 @@ function Shell() {
           </div>
           <div
             id="panel-search"
+            role="search"
             className="global-search"
             onBlur={(event) => {
               if (!event.currentTarget.contains(event.relatedTarget))
                 setSearchOpen(false);
             }}
             onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return;
               if (event.key === "Escape") {
+                event.preventDefault();
+                if (!mobileSearch) searchField.current?.focus();
                 closeSearch();
                 if (mobileSearch)
                   requestAnimationFrame(() => searchButton.current?.focus());
+              }
+              if (!searchTerm || !["ArrowDown", "ArrowUp"].includes(event.key))
+                return;
+              const links = Array.from(
+                event.currentTarget.querySelectorAll<HTMLAnchorElement>(
+                  ".search-results a",
+                ),
+              );
+              if (!links.length) {
+                if (event.target === searchField.current) setSearchOpen(true);
+                return;
+              }
+              event.preventDefault();
+              const index = links.indexOf(event.target as HTMLAnchorElement);
+              if (event.key === "ArrowDown") {
+                (index === links.length - 1
+                  ? searchField.current
+                  : links[index + 1]
+                )?.focus();
+              } else {
+                (index === 0
+                  ? searchField.current
+                  : links[index === -1 ? links.length - 1 : index - 1]
+                )?.focus();
               }
             }}
           >
@@ -324,6 +393,7 @@ function Shell() {
             <input
               ref={searchField}
               aria-label="Глобальный поиск"
+              aria-keyshortcuts="/"
               enterKeyHint="search"
               autoComplete="off"
               value={query}
@@ -333,13 +403,24 @@ function Shell() {
               }}
               onFocus={() => setSearchOpen(true)}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && searchOpen && results[0]) {
-                  navigate(results[0].to);
+                if (
+                  e.key === "Enter" &&
+                  !e.nativeEvent.isComposing &&
+                  searchOpen &&
+                  searchTerm &&
+                  (results.length > 0 || !searchPending)
+                ) {
+                  navigate(results[0]?.to ?? connectionSearch);
                   closeSearch();
                 }
               }}
               placeholder="Нода, страна, имя или IP"
             />
+            {!query && (
+              <kbd className="search-shortcut" aria-hidden="true">
+                /
+              </kbd>
+            )}
             <button
               type="button"
               className="mobile-search-close"
@@ -364,10 +445,7 @@ function Shell() {
                 ) : (
                   !results.length && <p>Совпадений не найдено</p>
                 )}
-                <Link
-                  to={"/connections?q=" + encodeURIComponent(searchTerm)}
-                  onClick={closeSearch}
-                >
+                <Link to={connectionSearch} onClick={closeSearch}>
                   Искать среди подключений →
                 </Link>
               </div>
@@ -380,10 +458,7 @@ function Shell() {
             aria-label="Открыть поиск"
             aria-controls="panel-search"
             aria-expanded={mobileSearch}
-            onClick={() => {
-              flushSync(() => setMobileSearch(true));
-              searchField.current?.focus();
-            }}
+            onClick={openSearch}
           >
             <Search size={22} />
           </button>

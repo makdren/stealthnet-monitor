@@ -103,7 +103,11 @@ export function Tabs({
       className="tabs"
       role="tablist"
       onKeyDown={(event) => {
-        const current = items.indexOf(value);
+        const buttons = Array.from(
+          event.currentTarget.querySelectorAll("button"),
+        );
+        const focused = buttons.indexOf(event.target as HTMLButtonElement);
+        const current = focused >= 0 ? focused : items.indexOf(value);
         const next =
           event.key === "Home"
             ? 0
@@ -117,7 +121,7 @@ export function Tabs({
         if (next < 0) return;
         event.preventDefault();
         onChange(items[next]);
-        event.currentTarget.querySelectorAll("button")[next]?.focus();
+        buttons[next]?.focus();
       }}
     >
       {items.map((x) => (

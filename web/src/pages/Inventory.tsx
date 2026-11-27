@@ -2,6 +2,7 @@ import { BillingEditor, BillingSummary, Expiry } from "../components/Billing";
 import { useEffect, useRef, useState } from "react";
 import {
   Link,
+  useLocation,
   useNavigate,
   useParams,
   useSearchParams,
@@ -82,21 +83,55 @@ export function exportCsv(name: string, rows: Record<string, unknown>[]) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+function useListParams() {
+  const [params, setParams] = useSearchParams();
+  const [draft, setDraft] = useState<URLSearchParams>();
+  function update(changes: Record<string, string>, replace = false) {
+    const next = new URLSearchParams(window.location.search);
+    for (const [key, value] of Object.entries(changes)) {
+      if (value) next.set(key, value);
+      else next.delete(key);
+    }
+    setDraft(next);
+    setParams(next, { replace });
+  }
+  // Browser history changes immediately, while routing may render in a transition.
+  // Keep the input responsive until the route catches up.
+  const current =
+    draft?.toString() === new URLSearchParams(window.location.search).toString()
+      ? draft
+      : params;
+  return [current ?? params, update] as const;
+}
+
+function listUrl(path: string, params: URLSearchParams) {
+  const query = params.toString();
+  return query ? `${path}?${query}` : path;
+}
+
+function useReturnToList(path: string) {
+  const target: unknown = useLocation().state?.returnTo;
+  return typeof target === "string" &&
+    (target === path || target.startsWith(path + "?"))
+    ? target
+    : path;
+}
+
+const nodeViews = {
+  nodes: "Ноды",
+  servers: "Серверы",
+  countries: "Страны",
+  groups: "Группы",
+} as const;
+
 export function Nodes() {
   const { data, refresh, loading } = useStore();
   const statusFilter = useRef<HTMLSelectElement>(null);
-  const [query, setQuery] = useState("");
-  const [params, setParams] = useSearchParams();
+  const [params, update] = useListParams();
+  const query = params.get("q") || "";
   const region = params.get("country") || "all";
-  const setRegion = (code: string) =>
-    setParams((current) => {
-      const next = new URLSearchParams(current);
-      if (code === "all") next.delete("country");
-      else next.set("country", code);
-      return next;
-    });
-  const [provider, setProvider] = useState("all");
-  const [group, setGroup] = useState("all");
+  const provider = params.get("provider") || "all";
+  const group = params.get("group") || "all";
   const requestedStatus = params.get("status");
   const status =
     requestedStatus &&
@@ -105,14 +140,10 @@ export function Nodes() {
     )
       ? requestedStatus
       : "all";
-  const setStatus = (value: string) =>
-    setParams((current) => {
-      const next = new URLSearchParams(current);
-      if (value === "all") next.delete("status");
-      else next.set("status", value);
-      return next;
-    });
-  const [tab, setTab] = useState("Ноды");
+  const view = Object.entries(nodeViews).find(
+    ([key]) => key === params.get("view"),
+  );
+  const tab = view?.[1] ?? nodeViews.nodes;
   const nav = useNavigate();
   const countryNames = [
     ...new Map(data.nodes.map((n) => [n.code, countryName(n.code)])),
@@ -159,9 +190,14 @@ export function Nodes() {
         action={<AddServer />}
       />
       <Tabs
-        items={["Ноды", "Серверы", "Страны", "Группы"]}
+        items={Object.values(nodeViews)}
         value={tab}
-        onChange={setTab}
+        onChange={(label) => {
+          const key = Object.entries(nodeViews).find(
+            ([, value]) => value === label,
+          )?.[0];
+          update({ view: key && key !== "nodes" ? key : "" });
+        }}
       />
       <div className="stats four">
         <Stat label="Всего нод" value={data.nodes.length} icon={<Server />} />
@@ -185,7 +221,7 @@ export function Nodes() {
       <div className="filter-row">
         <SearchBox
           value={query}
-          onChange={setQuery}
+          onChange={(q) => update({ q }, true)}
           placeholder={
             countryTab
               ? "Название или код страны"
@@ -196,7 +232,11 @@ export function Nodes() {
           <select
             aria-label="Страна"
             value={region}
-            onChange={(e) => setRegion(e.target.value)}
+            onChange={(e) =>
+              update({
+                country: e.target.value === "all" ? "" : e.target.value,
+              })
+            }
           >
             <option value="all">Все страны</option>
             {countryNames.map(([code, name]) => (
@@ -210,7 +250,9 @@ export function Nodes() {
           ref={statusFilter}
           aria-label="Статус"
           value={status}
-          onChange={(e) => setStatus(e.target.value)}
+          onChange={(e) =>
+            update({ status: e.target.value === "all" ? "" : e.target.value })
+          }
         >
           <option value="all">Все статусы</option>
           <option value="attention">Требуют внимания</option>
@@ -222,7 +264,9 @@ export function Nodes() {
         <select
           aria-label="Хостер"
           value={provider}
-          onChange={(e) => setProvider(e.target.value)}
+          onChange={(e) =>
+            update({ provider: e.target.value === "all" ? "" : e.target.value })
+          }
         >
           <option value="all">Все хостеры</option>
           {[...new Set(data.nodes.map((n) => n.provider).filter(Boolean))]
@@ -232,7 +276,7 @@ export function Nodes() {
             ))}
         </select>
         {group !== "all" && (
-          <button className="button" onClick={() => setGroup("all")}>
+          <button className="button" onClick={() => update({ group: "" })}>
             {group} · Сбросить
           </button>
         )}
@@ -254,14 +298,12 @@ export function Nodes() {
             className="button subtle"
             onClick={() => {
               statusFilter.current?.focus();
-              setQuery("");
-              setProvider("all");
-              setGroup("all");
-              setParams((current) => {
-                const next = new URLSearchParams(current);
-                next.delete("country");
-                next.delete("status");
-                return next;
+              update({
+                q: "",
+                provider: "",
+                group: "",
+                country: "",
+                status: "",
               });
             }}
           >
@@ -278,9 +320,7 @@ export function Nodes() {
                   className="country-card"
                   key={code}
                   onClick={() => {
-                    setQuery("");
-                    setRegion(code);
-                    setTab("Ноды");
+                    update({ q: "", country: code, view: "" });
                   }}
                 >
                   <Flag code={code} />
@@ -302,9 +342,7 @@ export function Nodes() {
                 key={g}
                 className="group-card"
                 onClick={() => {
-                  setTab("Ноды");
-                  setQuery("");
-                  setGroup(g);
+                  update({ q: "", group: g, view: "" });
                 }}
               >
                 <Server size={26} />
@@ -342,7 +380,11 @@ export function Nodes() {
                   ]
                 : nodeColumns
             }
-            onRow={(r) => nav("/nodes/" + r.id)}
+            onRow={(r) =>
+              nav("/nodes/" + encodeURIComponent(r.id), {
+                state: { returnTo: listUrl("/nodes", params) },
+              })
+            }
           />
         )}
       </Panel>
@@ -981,13 +1023,11 @@ export function People({
 }) {
   const { data, demo } = useStore();
   const nav = useNavigate();
-  const [params] = useSearchParams();
-  const [q, setQ] = useState(params.get("q") || "");
-  const linkedQuery = params.get("q");
-  useEffect(() => setQ(linkedQuery || ""), [linkedQuery]);
+  const [params, update] = useListParams();
+  const q = params.get("q") || "";
   const [tab, setTab] = useState("Все");
   const [selected, setSelected] = useState<Row>();
-  const [filter, setFilter] = useState("all");
+  const filter = params.get("filter") || "all";
   const [summary, setSummary] = useState<{
     user: number;
     connection: number;
@@ -1014,7 +1054,6 @@ export function People({
   )[kind];
   useEffect(() => {
     setSelected(undefined);
-    setFilter("all");
     setTab("Все");
   }, [kind]);
   return (
@@ -1111,7 +1150,7 @@ export function People({
       <div className="filter-row">
         <SearchBox
           value={q}
-          onChange={setQ}
+          onChange={(q) => update({ q }, true)}
           placeholder={
             isDevices
               ? "HWID, устройство или пользователь"
@@ -1121,7 +1160,9 @@ export function People({
         <select
           aria-label={isDevices ? "Операционная система" : "Нода"}
           value={filter}
-          onChange={(e) => setFilter(e.target.value)}
+          onChange={(e) =>
+            update({ filter: e.target.value === "all" ? "" : e.target.value })
+          }
         >
           <option value="all">{isDevices ? "Все ОС" : "Все ноды"}</option>
           {(isDevices
@@ -1131,6 +1172,20 @@ export function People({
             <option key={v}>{v}</option>
           ))}
         </select>
+        {(q || filter !== "all") && (
+          <button
+            type="button"
+            className="button subtle"
+            onClick={(event) => {
+              event.currentTarget.parentElement
+                ?.querySelector("input")
+                ?.focus();
+              update({ q: "", filter: "" });
+            }}
+          >
+            Сбросить фильтры
+          </button>
+        )}
       </div>
       <Panel>
         <RecordList
@@ -1138,7 +1193,11 @@ export function People({
           q={q}
           filter={filter}
           onRow={(r) =>
-            kind === "users" ? nav("/users/" + r.id) : setSelected(r)
+            kind === "users"
+              ? nav("/users/" + encodeURIComponent(r.id), {
+                  state: { returnTo: listUrl("/users", params) },
+                })
+              : setSelected(r)
           }
         />
       </Panel>
@@ -1191,6 +1250,7 @@ export function People({
 }
 export function NodeDetail() {
   const { id } = useParams();
+  const returnTo = useReturnToList("/nodes");
   const { data } = useStore();
   const [tab, setTab] = useState("Обзор");
   const node = data.nodes.find((n) => n.id === id);
@@ -1198,7 +1258,11 @@ export function NodeDetail() {
     return (
       <Empty
         title="Нода не найдена"
-        action={<Link to="/nodes">К списку нод</Link>}
+        action={
+          <Link to={returnTo} replace>
+            К списку нод
+          </Link>
+        }
       />
     );
   return (
@@ -1215,11 +1279,16 @@ export function NodeDetail() {
         }
         period
         action={
-          hasNodeLocation(node) && (
-            <Link className="button" to={"/map?node=" + node.id}>
-              Показать на карте
+          <>
+            <Link className="button" to={returnTo} replace>
+              К списку нод
             </Link>
-          )
+            {hasNodeLocation(node) && (
+              <Link className="button" to={"/map?node=" + node.id}>
+                Показать на карте
+              </Link>
+            )}
+          </>
         }
       />
       <div className="node-status-line">
@@ -1396,6 +1465,7 @@ export function NodeDetail() {
 }
 export function UserDetail() {
   const { id = "" } = useParams();
+  const returnTo = useReturnToList("/users");
   const { data, demo } = useStore();
   const [tab, setTab] = useState("Обзор");
   const [loaded, setLoaded] = useState<Row>();
@@ -1446,8 +1516,8 @@ export function UserDetail() {
         title={String(user.name)}
         sub={`Пользователь · ${user.id}`}
         action={
-          <Link to="/users" className="button">
-            Все пользователи
+          <Link to={returnTo} replace className="button">
+            К списку пользователей
           </Link>
         }
       />

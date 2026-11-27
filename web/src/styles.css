@@ -372,6 +372,14 @@ em {
   width: 100%;
   outline-offset: 1px;
 }
+.search-shortcut {
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 20px;
+}
 .search-results {
   position: absolute;
   top: 40px;
@@ -2627,6 +2635,9 @@ tr.clickable:hover td {
   .topbar .global-search input {
     min-width: 0;
     font-size: 16px;
+  }
+  .search-shortcut {
+    display: none;
   }
   .topbar .search-results {
     top: calc(100% + 6px);
