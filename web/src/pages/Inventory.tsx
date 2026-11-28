@@ -56,6 +56,7 @@ import {
 import { fmt, datetime, Row } from "../data/demo";
 import { countryName, matchesCountry } from "../data/countries";
 import { formatSpeed } from "../data/speed";
+import { periodHours } from "../data/metrics";
 import { hasNodeLocation } from "../data/geography";
 export function exportCsv(name: string, rows: Record<string, unknown>[]) {
   if (!rows.length) return;
@@ -420,6 +421,8 @@ export function Monitoring() {
       ? Math.round(a.reduce((s, n) => s + n[key]!, 0) / a.length)
       : null;
   };
+  const percent = (value: number | null, digits = 0) =>
+    value == null ? "—" : `${fmt(value, digits)}%`;
   return (
     <>
       <Header
@@ -447,21 +450,20 @@ export function Monitoring() {
         onChange={setTab}
       />
       <div className="stats four">
-        <Stat
-          icon={<Cpu />}
-          label="CPU среднее"
-          value={`${fmt(avg("cpu"))}%`}
-        />
-        <Stat
-          icon={<MemoryStick />}
-          label="RAM"
-          value={`${fmt(avg("ram"))}%`}
-        />
-        <Stat icon={<Database />} label="Диск" value={`${fmt(avg("disk"))}%`} />
+        <Stat icon={<Cpu />} label="CPU среднее" value={percent(avg("cpu"))} />
+        <Stat icon={<MemoryStick />} label="RAM" value={percent(avg("ram"))} />
+        <Stat icon={<Database />} label="Диск" value={percent(avg("disk"))} />
         <Stat
           icon={<CheckCircle />}
           label="Агенты доступны"
-          value={`${fmt(nodes.length ? (nodes.filter((n) => n.status !== "offline").length / nodes.length) * 100 : null, 1)}%`}
+          value={percent(
+            nodes.length
+              ? (nodes.filter((n) => n.status !== "offline").length /
+                  nodes.length) *
+                  100
+              : null,
+            1,
+          )}
         />
       </div>
       <div className="grid two">
@@ -477,10 +479,7 @@ export function Monitoring() {
                 ["Входящий и исходящий трафик", "traffic"],
                 ["Задержка", "latency"],
               ]
-            : [
-                ["Время отклика", "latency"],
-                ["Последние сигналы агентов", "cpu"],
-              ]
+            : [["Время отклика", "latency"]]
         ).map(([name, kind], i) => (
           <Panel
             key={kind}
@@ -500,12 +499,31 @@ export function Monitoring() {
           </Panel>
         ))}
       </div>
-      <Panel
-        title="Нагрузка по нодам"
-        action={<span className="tiny muted">CPU · наведите на интервал</span>}
-        className="heatmap-panel"
-      >
-        {demo ? (
+      {tab === "Доступность" && (
+        <Panel title="Последние сигналы агентов">
+          <Table
+            rows={nodes}
+            compactColumns={["name", "status", "last_seen"]}
+            columns={[
+              ...nodeColumns.filter((column) =>
+                ["name", "status"].includes(column.key),
+              ),
+              {
+                key: "last_seen",
+                title: "Последний сигнал",
+                sort: (row) => row.last_seen,
+                render: (row) => datetime(row.last_seen || null),
+              },
+            ]}
+          />
+        </Panel>
+      )}
+      {demo && tab === "Ресурсы" && (
+        <Panel
+          title="Нагрузка по нодам"
+          action={<span className="tiny muted">Демо · CPU за сутки</span>}
+          className="heatmap-panel"
+        >
           <div className="heatmap">
             {nodes.slice(0, 8).map((n, j) => (
               <div className="heat-row" key={n.id}>
@@ -536,13 +554,8 @@ export function Monitoring() {
               </div>
             ))}
           </div>
-        ) : (
-          <Empty
-            title="История собирается"
-            text="Графики выше показывают принятые метрики. Тепловая карта требует накопленной истории."
-          />
-        )}
-      </Panel>
+        </Panel>
+      )}
     </>
   );
 }
@@ -550,17 +563,9 @@ export function Traffic() {
   const { data, demo, period } = useStore();
   const [tab, setTab] = useState("Динамика");
   const [countryQuery, setCountryQuery] = useState("");
-  const factor =
-    period === "15 мин"
-      ? 1 / 96
-      : period === "1 ч"
-        ? 1 / 24
-        : period === "6 ч"
-          ? 0.25
-          : period === "7 д"
-            ? 7
-            : 1;
-  const totals = useTraffic(factor * 24);
+  const hours = periodHours(period);
+  const factor = hours / 24;
+  const totals = useTraffic(hours);
   const countries = new Map<string, { code: string; bytes: number }>();
   const nodesById = new Map(data.nodes.map((node) => [node.id, node]));
   for (const r of totals?.nodes || []) {
@@ -1071,6 +1076,7 @@ export function People({
             ? "Устройства из запросов подписки и подключения их аккаунтов"
             : "Поиск по всей базе мониторинга"
         }
+        period={!isDevices}
       />
       {isDevices && (
         <Tabs

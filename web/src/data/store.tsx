@@ -76,7 +76,7 @@ export function Provider({ children }: { children: ReactNode }) {
     request.current = controller;
     setLoading(true);
     try {
-      const snapshot = await api<Snapshot>("/snapshot", {
+      const snapshot = await api<Snapshot>("/snapshot?omit_agent_metrics=true", {
         signal: controller.signal,
       });
       if (controller.signal.aborted) return;

@@ -15,6 +15,7 @@ pub async fn connect(url: &str) -> Result<AnyPool> {
         "CREATE TABLE IF NOT EXISTS nodes (id TEXT PRIMARY KEY, secret_hash TEXT NOT NULL UNIQUE, payload TEXT NOT NULL, last_seen BIGINT NOT NULL)",
         "CREATE TABLE IF NOT EXISTS telemetry (id TEXT PRIMARY KEY, node_id TEXT NOT NULL, time BIGINT NOT NULL, payload TEXT NOT NULL)",
         "CREATE INDEX IF NOT EXISTS telemetry_node_time ON telemetry (node_id, time)",
+        "CREATE INDEX IF NOT EXISTS telemetry_time ON telemetry (time)",
         "CREATE TABLE IF NOT EXISTS records (kind TEXT NOT NULL, id TEXT NOT NULL, payload TEXT NOT NULL, time BIGINT NOT NULL, PRIMARY KEY (kind,id))",
         "CREATE INDEX IF NOT EXISTS records_time ON records (kind,time)",
         "CREATE TABLE IF NOT EXISTS alert_state (id TEXT PRIMARY KEY, since BIGINT NOT NULL, active BIGINT NOT NULL, last_sent BIGINT NOT NULL, incident TEXT NOT NULL)",

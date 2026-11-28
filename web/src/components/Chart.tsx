@@ -11,7 +11,8 @@ import {
 import { CanvasRenderer } from "echarts/renderers";
 import { useStore } from "../data/store";
 import { series } from "../data/demo";
-import { metricSeries } from "../data/metrics";
+import { metricSeries, periodHours, withGaps } from "../data/metrics";
+import { useMetricHistory } from "../data/metricHistory";
 import { gigabitScale } from "../data/speed";
 echarts.use([
   LineChart,
@@ -44,6 +45,17 @@ export function Chart({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const { period, demo, data } = useStore();
+  const hours = periodHours(period);
+  const agentHistory =
+    !demo &&
+    !suppliedPoints &&
+    ["traffic", "cpu", "ram", "disk"].includes(kind);
+  const { history, pending, failed } = useMetricHistory(
+    agentHistory,
+    hours,
+    data.updated_at,
+    nodeId,
+  );
   const instance = useRef<ReturnType<typeof echarts.init> | null>(null);
   useEffect(() => {
     const container = ref.current!;
@@ -60,22 +72,16 @@ export function Chart({
   useEffect(() => {
     const chart = instance.current!;
     const palette = ["#63f1b4", "#5ca8fa", "#a584eb"];
-    const hours =
-      period === "15 мин"
-        ? 0.25
-        : period === "1 ч"
-          ? 1
-          : period === "6 ч"
-            ? 6
-            : period === "7 д"
-              ? 168
-              : 24;
     const metric = kind === "traffic" ? "rx" : kind;
+    const historyPoints = (name: string) =>
+      history ? withGaps(history.series[name] ?? [], history.bucket_ms) : [];
     const first: [number, number | null][] =
       suppliedPoints ??
       (demo
-        ? series(period, seed)
-        : metricSeries(data.metrics, metric, hours, data.updated_at, nodeId));
+        ? series(period, seed, data.updated_at)
+        : agentHistory
+          ? historyPoints(metric)
+          : metricSeries(data.metrics, metric, hours, data.updated_at, nodeId));
     const names = suppliedPoints
       ? [label || "Трафик пользователя"]
       : kind === "traffic"
@@ -123,13 +129,7 @@ export function Chart({
                   t,
                   ((v || 0) / last) * total("tx"),
                 ])
-              : metricSeries(
-                  data.metrics,
-                  "tx",
-                  hours,
-                  data.updated_at,
-                  nodeId,
-                ),
+              : historyPoints("tx"),
           ]
         : []),
     ];
@@ -163,6 +163,18 @@ export function Chart({
         maximumFractionDigits:
           kind === "users" ? 0 : Math.abs(value) < 1 ? 3 : 2,
       });
+    const axisEnd = history?.to ?? (data.updated_at || Date.now());
+    const axisStart = history?.from ?? axisEnd - hours * 3_600_000;
+    const dateLabel = new Intl.DateTimeFormat(
+      "ru-RU",
+      hours > 24
+        ? { day: "numeric", month: "short" }
+        : {
+            ...(hours > 6 ? { day: "numeric", month: "numeric" } : {}),
+            hour: "2-digit",
+            minute: "2-digit",
+          },
+    );
     chart.setOption(
       {
         animation: false,
@@ -174,7 +186,11 @@ export function Chart({
                 left: "center",
                 top: "middle",
                 style: {
-                  text: "За этот период нет данных",
+                  text: pending
+                    ? "Загружаем историю…"
+                    : failed
+                      ? "Не удалось загрузить историю"
+                      : "За этот период нет данных",
                   fill: "#a6b6c7",
                   font: "12px Roboto",
                 },
@@ -212,20 +228,13 @@ export function Chart({
         },
         xAxis: {
           type: "time",
+          min: suppliedPoints ? "dataMin" : axisStart,
+          max: suppliedPoints ? "dataMax" : axisEnd,
           axisLabel: {
             color: "#a6b6c7",
             fontSize: 11,
             hideOverlap: true,
-            formatter: (v: number) =>
-              hours > 24
-                ? new Date(v).toLocaleDateString("ru-RU", {
-                    day: "numeric",
-                    month: "short",
-                  })
-                : new Date(v).toLocaleTimeString("ru-RU", {
-                    hour: "2-digit",
-                    minute: "2-digit",
-                  }),
+            formatter: (v: number) => dateLabel.format(v),
           },
           axisLine: { lineStyle: { color: "#42515e" } },
           splitLine: {
@@ -248,12 +257,22 @@ export function Chart({
           splitLine: { lineStyle: { color: "#2b3843", type: "dashed" } },
         },
         dataZoom: [
-          { type: "inside", zoomOnMouseWheel: "ctrl", moveOnMouseWheel: false },
+          {
+            id: `zoom-${nodeId ?? "fleet"}-${kind}-${hours}`,
+            type: "inside",
+            zoomOnMouseWheel: "ctrl",
+            moveOnMouseWheel: false,
+          },
         ],
         series: names.map((name, i) => ({
           name,
           type: "line",
-          showSymbol: first.length <= 2,
+          showSymbol: rawSeries[i].some(
+            ([, value], index, points) =>
+              value != null &&
+              points[index - 1]?.[1] == null &&
+              points[index + 1]?.[1] == null,
+          ),
           symbolSize: 6,
           smooth: 0.15,
           lineStyle: { width: 1.65 },
@@ -277,7 +296,7 @@ export function Chart({
           ]),
         })),
       },
-      { replaceMerge: ["graphic", "series"] },
+      { replaceMerge: ["graphic", "series", "dataZoom"] },
     );
   }, [
     period,
@@ -285,6 +304,11 @@ export function Chart({
     data.metrics,
     data.nodes,
     data.updated_at,
+    hours,
+    agentHistory,
+    history,
+    pending,
+    failed,
     kind,
     seed,
     compact,
@@ -299,6 +323,7 @@ export function Chart({
       ref={ref}
       style={{ height }}
       role="img"
+      aria-busy={pending}
       aria-label={
         suppliedPoints
           ? `График: ${label || "Трафик пользователя"}`

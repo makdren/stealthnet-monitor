@@ -12,6 +12,81 @@ use tokio::sync::Mutex;
 use tower::ServiceExt;
 
 #[tokio::test]
+async fn metric_history_uses_requested_window_and_scopes_aggregates() {
+    let a = app().await;
+    let token = admin(&a).await;
+    let t = (now() / 1_800_000) * 1_800_000 - 1_800_000;
+    for (i, (node, time, cpu, rx)) in [
+        ("a", t, 20., 125_000_000.),
+        ("a", t + 100, 40., 375_000_000.),
+        ("b", t + 200, 50., 625_000_000.),
+        ("a", now() - 8 * 3_600_000, 70., 125_000_000.),
+        ("a", now() - 4 * 86_400_000, 80., 125_000_000.),
+        ("a", now() - 8 * 86_400_000, 90., 125_000_000.),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut telemetry = sample(cpu);
+        telemetry.time = time;
+        telemetry.rx_bytes_per_sec = rx;
+        sqlx::query("INSERT INTO telemetry(id,node_id,time,payload) VALUES($1,$2,$3,$4)")
+            .bind(format!("history-{i}"))
+            .bind(node)
+            .bind(time)
+            .bind(serde_json::to_string(&telemetry).unwrap())
+            .execute(&a.db)
+            .await
+            .unwrap();
+    }
+    let r = router(a, "/tmp/no-web", "/tmp/no-downloads");
+    let (status, _) = request(
+        &r,
+        "GET",
+        "/api/metric-history?hours=6",
+        Value::Null,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    for (query, count, rx, cpu) in [
+        ("hours=6", 1, 7., 40.),
+        ("hours=24", 2, 7., 40.),
+        ("hours=168", 3, 7., 40.),
+        ("hours=24&node_id=a", 2, 2., 30.),
+    ] {
+        let (status, reply) = request(
+            &r,
+            "GET",
+            &format!("/api/metric-history?{query}"),
+            Value::Null,
+            Some(&token),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(reply["series"]["rx"].as_array().unwrap().len(), count);
+        assert_eq!(reply["series"]["rx"][count - 1][1], rx);
+        assert_eq!(reply["series"]["cpu"][count - 1][1], cpu);
+    }
+    let (_, empty) = request(
+        &r,
+        "GET",
+        "/api/metric-history?minutes=15",
+        Value::Null,
+        Some(&token),
+        None,
+    )
+    .await;
+    assert_eq!(
+        empty["to"].as_i64().unwrap() - empty["from"].as_i64().unwrap(),
+        900_000
+    );
+    assert_eq!(empty["series"]["rx"], json!([]));
+}
+
+#[tokio::test]
 async fn deployment_history_requires_administrator_session() {
     let a = app().await;
     let token = admin(&a).await;

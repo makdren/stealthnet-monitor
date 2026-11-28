@@ -63,7 +63,10 @@ export function Overview() {
     .slice(0, 3);
   const users = data.nodes.reduce((s, n) => s + (n.users || 0), 0);
   const hasUsers = data.nodes.some((n) => n.users != null);
-  const speed = data.nodes.reduce((s, n) => s + (n.rx || 0) + (n.tx || 0), 0);
+  const speedNodes = data.nodes.filter(
+    (n) => n.status !== "offline" && (n.rx != null || n.tx != null),
+  );
+  const speed = speedNodes.reduce((s, n) => s + (n.rx ?? 0) + (n.tx ?? 0), 0);
   const heading = (
     <>
       <Header
@@ -147,10 +150,8 @@ export function Overview() {
         />
         <Stat
           icon={<Gauge />}
-          label="Скорость сети"
-          value={formatSpeed(
-            data.nodes.some((n) => n.rx != null || n.tx != null) ? speed : null,
-          )}
+          label="Текущая скорость сети"
+          value={formatSpeed(speedNodes.length ? speed : null)}
         />
         <Stat
           icon={<Database />}

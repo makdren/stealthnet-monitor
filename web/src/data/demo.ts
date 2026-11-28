@@ -419,7 +419,7 @@ export const datetime = (v: unknown) =>
         minute: "2-digit",
       })
     : String(v ?? "—");
-export function series(period: string, seed = 1) {
+export function series(period: string, seed = 1, end = now) {
   const hours =
     period === "15 мин"
       ? 0.25
@@ -434,7 +434,7 @@ export function series(period: string, seed = 1) {
     { length: 145 },
     (_, i) =>
       [
-        now - hours * 3600000 + i * hours * 25000,
+        end - hours * 3600000 + i * hours * 25000,
         Math.max(
           0.4,
           8 +

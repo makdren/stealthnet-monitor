@@ -15,6 +15,7 @@ import {
 import { useStore } from "../data/store";
 import { fmt, Node, Row } from "../data/demo";
 import { formatSpeed } from "../data/speed";
+import { chartPeriods } from "../data/metrics";
 export function Header({
   title,
   sub,
@@ -36,7 +37,7 @@ export function Header({
       <div className="heading-actions">
         {period && (
           <div className="segmented" role="group" aria-label="Период">
-            {["15 мин", "1 ч", "6 ч", "24 ч", "7 д"].map((p) => (
+            {Object.keys(chartPeriods).map((p) => (
               <button
                 key={p}
                 className={s.period === p ? "active" : ""}
