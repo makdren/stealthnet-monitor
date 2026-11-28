@@ -147,6 +147,16 @@ pub async fn nodes(pool: &AnyPool) -> Result<Vec<Value>> {
         remna.push(node);
     }
     let mut out = crate::node_inventory::merge(out, &remna);
+    if out.is_empty() {
+        return Ok(out);
+    }
+    let billing: std::collections::HashMap<String, String> =
+        sqlx::query("SELECT key,value FROM settings WHERE key LIKE 'billing:%'")
+            .fetch_all(pool)
+            .await?
+            .into_iter()
+            .map(|row| (row.get("key"), row.get("value")))
+            .collect();
     for p in &mut out {
         let mut keys = vec![];
         if let Some(id) = p["remnawave_id"].as_str() {
@@ -154,8 +164,8 @@ pub async fn nodes(pool: &AnyPool) -> Result<Vec<Value>> {
         }
         keys.push(format!("billing:{}", p["id"].as_str().unwrap_or_default()));
         for key in keys {
-            if let Some(meta) = setting(pool, &key).await? {
-                let b: Value = serde_json::from_str(&meta)?;
+            if let Some(meta) = billing.get(&key) {
+                let b: Value = serde_json::from_str(meta)?;
                 for (k, v) in b.as_object().unwrap() {
                     p[k] = v.clone();
                 }

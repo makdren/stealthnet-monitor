@@ -47,6 +47,9 @@ type Store = {
   notice: string;
 };
 const Context = createContext<Store>(null!);
+type BriefSnapshot = Pick<Snapshot, "mode" | "updated_at" | "nodes" | "incidents">;
+const statusRefreshMs = 15_000;
+const fullRefreshMs = 60_000;
 export function Provider({ children }: { children: ReactNode }) {
   const [demo, setDemoState] = useState(
     localStorage.getItem("sn-mode") === "demo" ||
@@ -59,6 +62,7 @@ export function Provider({ children }: { children: ReactNode }) {
   const [period, setPeriod] = useState("24 ч");
   const [notice, setNotice] = useState("");
   const request = useRef<AbortController | null>(null);
+  const lastFullRequest = useRef<number | null>(null);
   const toast = useCallback((s: string) => setNotice(s), []);
   useEffect(() => {
     if (notice) {
@@ -66,21 +70,37 @@ export function Provider({ children }: { children: ReactNode }) {
       return () => clearTimeout(t);
     }
   }, [notice]);
-  const refresh = useCallback(async () => {
+  const loadSnapshot = useCallback(async (forceFull = false) => {
     if (demo) {
       setData((d) => ({ ...d, updated_at: Date.now() }));
       return;
     }
-    request.current?.abort();
+    if (request.current) {
+      if (!forceFull) return;
+      request.current.abort();
+    }
+    const startedAt = Date.now();
+    const full =
+      forceFull || lastFullRequest.current == null ||
+      startedAt - lastFullRequest.current >= fullRefreshMs;
     const controller = new AbortController();
     request.current = controller;
     setLoading(true);
     try {
-      const snapshot = await api<Snapshot>("/snapshot?omit_agent_metrics=true", {
-        signal: controller.signal,
-      });
-      if (controller.signal.aborted) return;
-      setData(snapshot);
+      if (full) {
+        const snapshot = await api<Snapshot>("/snapshot?omit_agent_metrics=true", {
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted) return;
+        lastFullRequest.current = startedAt;
+        setData(snapshot);
+      } else {
+        const snapshot = await api<BriefSnapshot>("/snapshot?brief=true", {
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted) return;
+        setData((previous) => ({ ...previous, ...snapshot }));
+      }
       setError("");
       setNeedsLogin(false);
     } catch (e) {
@@ -88,7 +108,10 @@ export function Provider({ children }: { children: ReactNode }) {
       setError((e as Error).message);
       const unauthorized = e instanceof ApiError && e.status === 401;
       setNeedsLogin(unauthorized);
-      if (unauthorized) setData(emptySnapshot);
+      if (unauthorized) {
+        lastFullRequest.current = null;
+        setData(emptySnapshot);
+      }
     } finally {
       if (request.current === controller) {
         request.current = null;
@@ -96,6 +119,7 @@ export function Provider({ children }: { children: ReactNode }) {
       }
     }
   }, [demo]);
+  const refresh = useCallback(() => loadSnapshot(true), [loadSnapshot]);
   useEffect(() => {
     setError("");
     setNeedsLogin(false);
@@ -104,15 +128,21 @@ export function Provider({ children }: { children: ReactNode }) {
       setLoading(false);
     } else {
       setData(emptySnapshot);
-      void refresh();
     }
-    const id = setInterval(() => void refresh(), 15000);
+    const poll = () => {
+      if (!document.hidden) void loadSnapshot();
+    };
+    if (!demo) poll();
+    const id = setInterval(poll, statusRefreshMs);
+    document.addEventListener("visibilitychange", poll);
     return () => {
       clearInterval(id);
+      document.removeEventListener("visibilitychange", poll);
       request.current?.abort();
       request.current = null;
+      lastFullRequest.current = null;
     };
-  }, [demo, refresh]);
+  }, [demo, loadSnapshot]);
   function setDemo(v: boolean) {
     localStorage.setItem("sn-mode", v ? "demo" : "live");
     setDemoState(v);

@@ -398,7 +398,7 @@ export function Table<T extends { id: string | number }>({
   return (
     <div
       className="table-container"
-      data-compact={canCompact && !showAllColumns}
+      data-compact={!!compactColumns && !showAllColumns}
     >
       {pageToolbar?.(visible)}
       {canCompact && rows.length > 0 && (

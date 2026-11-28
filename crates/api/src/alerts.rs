@@ -3,20 +3,25 @@ use serde_json::{Value, json};
 use sqlx::Row;
 use stealthnet_core::{Rule, now};
 pub async fn evaluate(app: &App) -> anyhow::Result<()> {
-    let rules = db::records(&app.db, "rule", 1000).await?;
+    let mut rules = Vec::new();
+    for value in db::records(&app.db, "rule", 1000).await? {
+        let rule: Rule = serde_json::from_value(value)?;
+        if rule.enabled && !["complaint", "detection"].contains(&rule.metric.as_str()) {
+            rules.push(rule);
+        }
+    }
+    if rules.is_empty() {
+        return Ok(());
+    }
     for node in db::nodes(&app.db).await? {
         let id = node["id"].as_str().unwrap_or_default();
         let raw_seen = node["last_seen"].as_i64().unwrap_or(0);
-        for value in &rules {
-            let rule: Rule = serde_json::from_value(value.clone())?;
-            if !rule.enabled
-                || rule.scope != "all" && rule.scope != id
-                || ["complaint", "detection"].contains(&rule.metric.as_str())
-            {
+        for rule in &rules {
+            if rule.scope != "all" && rule.scope != id {
                 continue;
             }
             if rule.metric == "expiry" {
-                evaluate_expiry(app, &node, &rule).await?;
+                evaluate_expiry(app, &node, rule).await?;
                 continue;
             }
             // Agent resource rules apply only after an agent has been installed.
@@ -49,6 +54,7 @@ pub async fn evaluate(app: &App) -> anyhow::Result<()> {
                 })
                 .unwrap_or((0, false, 0, String::new()));
             if rule.matches(metric) {
+                let first_match = since == 0 || incident.is_empty();
                 let since = if since == 0 { now() } else { since };
                 let fire = now() - since >= rule.duration * 1000;
                 let incident_id = if incident.is_empty() {
@@ -77,7 +83,9 @@ pub async fn evaluate(app: &App) -> anyhow::Result<()> {
                     sent = now();
                     db::save_record(&app.db,"incident",&incident_id,&json!({"id":incident_id,"node":node["name"],"node_id":id,"title":rule.name,"status":rule.severity,"started":since,"value":format!("{metric:.2}"),"source":"Агент stealthnet-monitor","rule_id":rule.id}),since).await?;
                 }
-                sqlx::query("INSERT INTO alert_state(id,since,active,last_sent,incident) VALUES($1,$2,$3,$4,$5) ON CONFLICT(id) DO UPDATE SET since=excluded.since,active=excluded.active,last_sent=excluded.last_sent,incident=excluded.incident").bind(&key).bind(since).bind(if fire{1_i64}else{0}).bind(sent).bind(&incident_id).execute(&app.db).await?;
+                if first_match || fire != active || sent != last_sent {
+                    sqlx::query("INSERT INTO alert_state(id,since,active,last_sent,incident) VALUES($1,$2,$3,$4,$5) ON CONFLICT(id) DO UPDATE SET since=excluded.since,active=excluded.active,last_sent=excluded.last_sent,incident=excluded.incident").bind(&key).bind(since).bind(if fire{1_i64}else{0}).bind(sent).bind(&incident_id).execute(&app.db).await?;
+                }
             } else if since != 0 {
                 if active {
                     if rule.recovery {

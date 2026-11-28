@@ -368,6 +368,17 @@ pub async fn summary(State(app): State<App>) -> Result<Json<Value>, Error> {
     Ok(Json(result))
 }
 pub async fn online_metrics(pool: &AnyPool, nodes: &[Value]) -> Result<Vec<Value>, Error> {
+    let mut node_ids = HashMap::new();
+    for node in nodes {
+        if let Some(id) = node["id"].as_str() {
+            for remna in [node["remnawave_id"].as_str(), id.strip_prefix("remna:")]
+                .into_iter()
+                .flatten()
+            {
+                node_ids.entry(remna).or_insert(id);
+            }
+        }
+    }
     let pg = postgres(pool).await?;
     let node = field(pg, "r", "node_id");
     let value = field(pg, "r", "value");
@@ -381,12 +392,14 @@ pub async fn online_metrics(pool: &AnyPool, nodes: &[Value]) -> Result<Vec<Value
         .await?
     {
         let remna: String = row.get("node_id");
-        let id = nodes
-            .iter()
-            .find(|n| n["remnawave_id"] == remna || n["id"] == format!("remna:{remna}"))
-            .and_then(|n| n["id"].as_str())
-            .map(str::to_owned)
-            .unwrap_or_else(|| format!("remna:{remna}"));
+        let fallback;
+        let id = match node_ids.get(remna.as_str()) {
+            Some(id) => *id,
+            None => {
+                fallback = format!("remna:{remna}");
+                fallback.as_str()
+            }
+        };
         out.push(json!({"node_id":id,"time":row.get::<i64,_>("bucket"),"metric":"users","value":row.get::<f64,_>("value")}));
     }
     Ok(out)

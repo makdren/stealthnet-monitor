@@ -148,18 +148,25 @@ export type TrafficTotals = {
 export function useTraffic(hours: number) {
   const { data, demo } = useStore();
   const [totals, setTotals] = useState<TrafficTotals>();
+  const ready = !demo && data.updated_at > 0;
+  const tick = Math.floor(data.updated_at / (hours >= 6 ? 60_000 : 15_000));
   useEffect(() => {
-    if (demo) return;
+    if (!ready) {
+      setTotals(undefined);
+      return;
+    }
     const controller = new AbortController();
     const period = hours === 0.25 ? "minutes=15" : `hours=${hours}`;
     api<TrafficTotals>(`/traffic-summary?${period}`, {
       signal: controller.signal,
     })
-      .then(setTotals)
+      .then((result) => {
+        if (!controller.signal.aborted) setTotals(result);
+      })
       .catch(() => {});
     return () => controller.abort();
-  }, [hours, demo, data.updated_at]);
-  return totals?.hours === hours ? totals : undefined;
+  }, [hours, ready, tick]);
+  return ready && totals?.hours === hours ? totals : undefined;
 }
 export function volume(bytes?: number) {
   if (bytes == null) return "—";

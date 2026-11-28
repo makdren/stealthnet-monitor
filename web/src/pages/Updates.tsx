@@ -52,20 +52,36 @@ export function Updates() {
       return;
     }
     let stopped = false;
+    let inFlight = false;
     let timer: ReturnType<typeof setTimeout>;
     const controller = new AbortController();
     async function refresh() {
+      if (stopped || inFlight || document.hidden) return;
+      inFlight = true;
+      let delay = 3000;
       try {
         const result = await api<History>("/updates", { signal: controller.signal });
         if (!stopped) { setData(result); setError(""); }
+        if (!result.rows.some((row) => row.status === "running")) delay = 15000;
       } catch (e) {
         if (!stopped) setError((e as Error).message);
       } finally {
-        if (!stopped) timer = setTimeout(() => void refresh(), 3000);
+        inFlight = false;
+        if (!stopped && !document.hidden) timer = setTimeout(() => void refresh(), delay);
       }
     }
+    const onVisibilityChange = () => {
+      clearTimeout(timer);
+      if (!document.hidden) void refresh();
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
     void refresh();
-    return () => { stopped = true; clearTimeout(timer); controller.abort(); };
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      controller.abort();
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
   }, [demo]);
   const rows = data?.rows || [];
   const operation = rows.find(row => row.id === selectedId) || rows[0];

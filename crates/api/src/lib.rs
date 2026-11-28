@@ -287,15 +287,23 @@ async fn logout(State(app): State<App>, headers: HeaderMap) -> Result<Response> 
 struct SnapshotQuery {
     #[serde(default)]
     omit_agent_metrics: bool,
+    #[serde(default)]
+    brief: bool,
 }
 async fn snapshot(
     State(app): State<App>,
     Query(query): Query<SnapshotQuery>,
 ) -> Result<Json<Value>> {
+    let nodes = db::nodes(&app.db).await?;
+    let incidents = db::records(&app.db, "incident", 1000).await?;
+    if query.brief {
+        return Ok(Json(json!({
+            "mode": "live", "updated_at": now(), "nodes": nodes, "incidents": incidents
+        })));
+    }
     let mut connections = db::records(&app.db, "connection", 1000).await?;
     inventory::enrich_users(&app.db, &mut connections).await?;
     let geoip = app.geoip.enrich(&mut connections);
-    let nodes = db::nodes(&app.db).await?;
     let mut metrics = inventory::online_metrics(&app.db, &nodes).await?;
     if !query.omit_agent_metrics {
         let rows = sqlx::query(
@@ -319,7 +327,7 @@ async fn snapshot(
         }
     }
     Ok(Json(
-        json!({"mode":"live","updated_at":now(),"nodes":nodes,"users":db::records(&app.db,"user",5000).await?,"devices":db::records(&app.db,"device",5000).await?,"connections":connections,"geoip":geoip,"detections":db::records(&app.db,"detection",1000).await?,"incidents":db::records(&app.db,"incident",1000).await?,"complaints":db::records(&app.db,"complaint",1000).await?,"rules":db::records(&app.db,"rule",1000).await?,"deliveries":telegram::history(&app).await?,"metrics":metrics}),
+        json!({"mode":"live","updated_at":now(),"nodes":nodes,"users":db::records(&app.db,"user",5000).await?,"devices":db::records(&app.db,"device",5000).await?,"connections":connections,"geoip":geoip,"detections":db::records(&app.db,"detection",1000).await?,"incidents":incidents,"complaints":db::records(&app.db,"complaint",1000).await?,"rules":db::records(&app.db,"rule",1000).await?,"deliveries":telegram::history(&app).await?,"metrics":metrics}),
     ))
 }
 async fn enroll(
@@ -470,7 +478,7 @@ async fn telemetry(
             .execute(&mut *tx)
             .await?;
     }
-    tx.commit().await?;
+    let mut new_detections = 0;
     if inserted {
         for e in &sample.events {
             let event_id = format!("{id}:{}", e.id);
@@ -496,22 +504,23 @@ async fn telemetry(
                     "Счётчики канала недоступны"
                 });
                 sqlx::query("INSERT INTO records(kind,id,payload,time) VALUES($1,$2,$3,$4) ON CONFLICT(kind,id) DO UPDATE SET payload=excluded.payload,time=excluded.time WHERE records.time<=excluded.time")
-                    .bind(&e.kind).bind(&event_id).bind(payload.to_string()).bind(e.time).execute(&app.db).await?;
+                    .bind(&e.kind).bind(&event_id).bind(payload.to_string()).bind(e.time).execute(&mut *tx).await?;
                 continue;
             }
-            let inserted=sqlx::query("INSERT INTO records(kind,id,payload,time) VALUES($1,$2,$3,$4) ON CONFLICT(kind,id) DO NOTHING").bind(&e.kind).bind(&event_id).bind(payload.to_string()).bind(e.time).execute(&app.db).await?.rows_affected()>0;
+            let inserted=sqlx::query("INSERT INTO records(kind,id,payload,time) VALUES($1,$2,$3,$4) ON CONFLICT(kind,id) DO NOTHING").bind(&e.kind).bind(&event_id).bind(payload.to_string()).bind(e.time).execute(&mut *tx).await?.rows_affected()>0;
             if inserted && e.kind == "detection" {
-                alerts::event(
-                    &app,
-                    "detection",
-                    &format!(
-                        "Признак BitTorrent: {}",
-                        node["name"].as_str().unwrap_or(&id)
-                    ),
-                    Some(&id),
-                )
-                .await?;
+                new_detections += 1;
             }
+        }
+    }
+    tx.commit().await?;
+    if new_detections > 0 {
+        let title = format!(
+            "Признак BitTorrent: {}",
+            node["name"].as_str().unwrap_or(&id)
+        );
+        for _ in 0..new_detections {
+            alerts::event(&app, "detection", &title, Some(&id)).await?;
         }
     }
     Ok(Json(json!({"accepted":true,"duplicate":!inserted})))

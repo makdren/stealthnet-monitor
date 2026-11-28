@@ -11,6 +11,7 @@ import {
 import { CanvasRenderer } from "echarts/renderers";
 import { useStore } from "../data/store";
 import { series } from "../data/demo";
+import type { Node } from "../data/demo";
 import { metricSeries, periodHours, withGaps } from "../data/metrics";
 import { useMetricHistory } from "../data/metricHistory";
 import { gigabitScale } from "../data/speed";
@@ -24,6 +25,7 @@ echarts.use([
   GraphicComponent,
   CanvasRenderer,
 ]);
+const noDemoNodes: Node[] = [];
 export function Chart({
   height = 225,
   kind = "traffic",
@@ -56,6 +58,9 @@ export function Chart({
     data.updated_at,
     nodeId,
   );
+  const snapshotTime = agentHistory || suppliedPoints ? 0 : data.updated_at;
+  const demoNodes = demo ? data.nodes : noDemoNodes;
+  const localMetrics = agentHistory || demo || suppliedPoints ? undefined : data.metrics;
   const instance = useRef<ReturnType<typeof echarts.init> | null>(null);
   useEffect(() => {
     const container = ref.current!;
@@ -78,10 +83,10 @@ export function Chart({
     const first: [number, number | null][] =
       suppliedPoints ??
       (demo
-        ? series(period, seed, data.updated_at)
+        ? series(period, seed, snapshotTime)
         : agentHistory
           ? historyPoints(metric)
-          : metricSeries(data.metrics, metric, hours, data.updated_at, nodeId));
+          : metricSeries(localMetrics ?? [], metric, hours, snapshotTime, nodeId));
     const names = suppliedPoints
       ? [label || "Трафик пользователя"]
       : kind === "traffic"
@@ -98,8 +103,8 @@ export function Chart({
                     : "Задержка",
           ];
     const scope = nodeId
-      ? data.nodes.filter((n) => n.id === nodeId)
-      : data.nodes;
+      ? demoNodes.filter((n) => n.id === nodeId)
+      : demoNodes;
     const total = (key: "rx" | "tx" | "users" | "cpu" | "ram" | "disk") => {
       const known = scope.filter((n) => n[key] != null);
       const sum = known.reduce((s, n) => s + (n[key] || 0), 0);
@@ -163,7 +168,7 @@ export function Chart({
         maximumFractionDigits:
           kind === "users" ? 0 : Math.abs(value) < 1 ? 3 : 2,
       });
-    const axisEnd = history?.to ?? (data.updated_at || Date.now());
+    const axisEnd = history?.to ?? (snapshotTime || Date.now());
     const axisStart = history?.from ?? axisEnd - hours * 3_600_000;
     const dateLabel = new Intl.DateTimeFormat(
       "ru-RU",
@@ -301,9 +306,9 @@ export function Chart({
   }, [
     period,
     demo,
-    data.metrics,
-    data.nodes,
-    data.updated_at,
+    localMetrics,
+    demoNodes,
+    snapshotTime,
     hours,
     agentHistory,
     history,

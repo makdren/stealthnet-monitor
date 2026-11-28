@@ -12,6 +12,36 @@ use tokio::sync::Mutex;
 use tower::ServiceExt;
 
 #[tokio::test]
+async fn brief_snapshot_keeps_live_status_and_skips_full_inventory() {
+    let a = app().await;
+    let token = admin(&a).await;
+    for kind in ["incident", "user"] {
+        db::save_record(&a.db, kind, "sample", &json!({"id":"sample"}), now())
+            .await
+            .unwrap();
+    }
+    let r = router(a, "/tmp/no-web", "/tmp/no-downloads");
+    for (query, brief) in [("?brief=true", true), ("?omit_agent_metrics=true", false)] {
+        let (status, reply) = request(
+            &r,
+            "GET",
+            &format!("/api/snapshot{query}"),
+            Value::Null,
+            Some(&token),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(reply["mode"], "live");
+        assert!(reply["nodes"].is_array());
+        assert_eq!(reply["incidents"][0]["id"], "sample");
+        for key in ["users", "devices", "connections", "geoip", "metrics"] {
+            assert_eq!(reply.get(key).is_none(), brief, "{key}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn metric_history_uses_requested_window_and_scopes_aggregates() {
     let a = app().await;
     let token = admin(&a).await;
@@ -555,6 +585,32 @@ async fn telemetry_auto_fills_ip_merges_remnawave_and_updates_connection_activit
     let mut telemetry = sample(11.);
     telemetry.addresses = vec!["192.0.2.9".into()];
     telemetry.events = vec![serde_json::from_value(json!({"id":"user-ip-tcp","time":now(),"kind":"connection","ip":"192.0.2.10","user":"12345","protocol":"TCP","evidence":"Xray: принятое подключение"})).unwrap()];
+    sqlx::query(
+        "CREATE TRIGGER reject_connection BEFORE INSERT ON records WHEN NEW.kind='connection'
+         BEGIN SELECT RAISE(ABORT, 'simulated write error'); END",
+    )
+    .execute(&app.db)
+    .await
+    .unwrap();
+    let (status, _) = request(
+        &router,
+        "POST",
+        "/api/agent/telemetry",
+        serde_json::to_value(&telemetry).unwrap(),
+        None,
+        Some(credential),
+    )
+    .await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    let (count,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM telemetry")
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+    sqlx::query("DROP TRIGGER reject_connection")
+        .execute(&app.db)
+        .await
+        .unwrap();
     assert_eq!(
         request(
             &router,
